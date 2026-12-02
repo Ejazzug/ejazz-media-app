@@ -78,8 +78,11 @@ export default function ArticleScreen() {
           </Pressable>
         </View>
 
+        {/* `contain`, with the 16:9 box in the stylesheet: every cover this box draws is
+            1200x675 so it fills exactly, and the occasional square one is shown whole
+            instead of having its headline cropped off. Nothing here is ever cut. */}
         {story.imageUrl ? (
-          <Image source={story.imageUrl} contentFit="cover" style={styles.heroImage} />
+          <Image source={story.imageUrl} contentFit="contain" style={styles.heroImage} />
         ) : (
           <EditorialPlaceholder label={story.category} style={styles.heroImage} />
         )}
@@ -157,7 +160,14 @@ const styles = StyleSheet.create({
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 13, paddingHorizontal: 30 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 10 },
   topButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0D2A57' },
-  heroImage: { width: '100%', height: 290 },
+  // 16:9, NOT A FIXED HEIGHT (owner, 2026-12-02: *"when you tap read articles, the featured
+  // image is zoomed and some items in the design are cropped"*). Every article cover this box
+  // draws is 1200x675 -- exactly 16:9 -- and a fixed 290pt box on a ~390pt-wide phone is 4:3,
+  // so `contentFit: cover` scaled the picture up and cut the top and bottom off it. On a
+  // photograph that is merely a crop; on a DRAWN cover it removes the headline and the credit
+  // line, which is the licence obligation. aspectRatio lets the height follow the width, so
+  // the whole design is shown at any screen size.
+  heroImage: { width: '100%', aspectRatio: 16 / 9 },
   article: { paddingHorizontal: 20, paddingTop: 27 },
   category: { color: '#FF6B6B', fontSize: 10, fontWeight: '700', letterSpacing: 1.5 },
   title: { color: '#F7F9FC', fontSize: 34, lineHeight: 39, fontWeight: '700', letterSpacing: -1.3, marginTop: 11 },

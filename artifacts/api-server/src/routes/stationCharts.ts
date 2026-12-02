@@ -51,7 +51,18 @@ router.get("/", async (req, res) => {
         kind: "countdown" as const,
         countdownId: c.countdownId,
         title: c.name,
-        date: today,
+        // THE SNAPSHOT'S OWN DAY, not today's (owner, 2026-12-02: *"fall back to most recent
+        // chart"*). The fallback itself has always been here -- `snapshotOnOrBefore` returns
+        // the newest chart on or before today -- but the item was stamped `today` whatever day
+        // the rows came from. The countdown is built at 17:00, so for seventeen hours a day the
+        // app was shown YESTERDAY's ten songs labelled as today's chart, while its own empty
+        // state promises "we only show a chart we can confirm is the current one". Sending the
+        // real day keeps the fallback and drops the claim: the app already draws this date, so
+        // it reads "2 December" instead of silently pretending.
+        date: snap.day,
+        // So the app can say so in as many words if it wants to. Older apps ignore it and
+        // simply show the date, which is already honest.
+        isCurrent: snap.day === today,
         entries: expandEntries(snap.entries as CompactEntries),
         pastDates: pastDates(cfg, today, first),
         card: c.cardUrl ? { url: c.cardUrl, caption: c.cardCaption ?? "" } : null,
