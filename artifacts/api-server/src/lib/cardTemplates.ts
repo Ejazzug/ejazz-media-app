@@ -252,6 +252,14 @@ export const CARD_TEMPLATES: CardTemplate[] = [
       { key: "subhead", label: "Artist", type: "line", required: true, maxLength: 60, example: "Joshua Baraka" },
       { key: "body", label: "Line under it", type: "paragraph", maxLength: 180, example: "Second week at the top of the Daily Top 10." },
       { key: "detail", label: "Which chart", type: "line", maxLength: 60, example: "EJazz Xtra Daily Top 10 - 1 Nov" },
+      // THE PICTURE (owner, 2026-12-02: *"milestones from music intel must have artiste
+      // images, or album covers images"*). The `achievement` design has carried `art` and
+      // `credit` slots all along -- `music_intel.achievement_card()` fills them with the
+      // artist's photograph or the sleeve -- but this template never exposed them, so a
+      // milestone made as an App Card drew the words and nothing else. The keys match the
+      // design's placeholder ids exactly, because `cardRenderData` maps them one to one.
+      { key: "art", label: "Artist photo or sleeve", type: "asset", maxLength: 400, hint: "A path on this box. The dashboard fills this with the artist's photograph, or the album cover when there is no photograph.", example: "/opt/radio/designs_out/albumart/cover.jpg" },
+      { key: "credit", label: "Picture credit", type: "line", maxLength: 120, hint: "Drawn under the picture. Required by the licence of a Commons photograph, and filled automatically.", example: "Photo: Ssemmanda will / CC BY-SA 4.0" },
     ],
     titleFrom: "headline",
     bodyFrom: "body",

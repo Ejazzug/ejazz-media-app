@@ -86,7 +86,15 @@ async function sharePathFor(fact: string, song: string, artist: string, station:
     ...(art.path ? { artwork: art.path } : {}),
     ...(art.credit ? { credit: art.credit } : {}),
   });
-  return "/api/designer/render/" + encodeURIComponent(format.design)
+  // ".jpg" IS LOAD-BEARING (owner, 2026-12-02: *"song facts share button still shares a .bin
+  // file"*). The app shares this picture by handing the URL to expo-asset, which names its
+  // cached copy after the URL -- and a URL ending in "fact" gives a file with NO extension.
+  // react-native-share ignores its own `filename` option for a file:// path, so Android gets
+  // an extensionless file, cannot resolve a type for it, and calls it application/octet-stream
+  // -- which arrives in WhatsApp as a .bin. The render route already strips a trailing .jpg
+  // from the template id, so this costs nothing here and fixes it with NO app build: the app
+  // reads this URL from the API.
+  return "/api/designer/render/" + encodeURIComponent(format.design) + ".jpg"
     + "?size=" + encodeURIComponent(format.size)
     + "&data=" + encodeURIComponent(JSON.stringify(data));
 }
