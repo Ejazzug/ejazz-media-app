@@ -121,3 +121,21 @@ export function destinationFromPath(path: string): string {
   // Validated by being understood: if it does not translate to a route, it is not one.
   return destinationRoute(joined) ? joined : '';
 }
+
+/**
+ * A destination as a shareable https link: `episode:the-pop-radar:ep12` becomes
+ * `https://control.ejazzug.com/app/episode/the-pop-radar/ep12`.
+ *
+ * The inverse of `destinationFromPath`, added 2026-12-03 when the owner asked how to share an
+ * article or a podcast from the app. The host is the one the Android intent filter claims
+ * (app.config.base.json) and the dashboard answers at `/app/<path>`, so the same URL opens the
+ * app on a phone that has it and bounces to the Play Store on one that does not. Returns ''
+ * for anything that is not a destination, so a caller cannot share a link to nowhere.
+ */
+export const APP_LINK_BASE = 'https://control.ejazzug.com/app';
+
+export function destinationLink(dest: string | undefined | null): string {
+  const clean = String(dest || '').trim().toLowerCase();
+  if (!clean || !destinationRoute(clean)) return '';
+  return `${APP_LINK_BASE}/${clean.split(':').map(encodeURIComponent).join('/')}`;
+}

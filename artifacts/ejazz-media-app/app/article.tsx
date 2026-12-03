@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EditorialPlaceholder, MINI_PLAYER_CLEARANCE } from '@/components/MediaComponents';
 import { useColors } from '@/hooks/useColors';
 import { NEWS_CATEGORIES, useArticle, useRelatedNews } from '@/lib/news';
+import { ShareAppButton } from '@/components/ShareAppButton';
 import { useShareApp } from '@/lib/shareApp';
 
 export default function ArticleScreen() {
@@ -62,20 +63,9 @@ export default function ArticleScreen() {
           <Pressable onPress={() => router.back()} style={styles.topButton} hitSlop={8}>
             <Feather name="arrow-left" size={20} color={colors.foreground} />
           </Pressable>
-          <Pressable
-            /* THE APP LINK TRAVELS WITH THE ARTICLE (owner, 2026-11-22: deep links to the
-               store on articles and podcasts too). This screen was the one share in the app
-               that went out raw -- the story's own link and nothing else -- so an article
-               doing the rounds on WhatsApp pointed at the website and never at the app.
-               `shareWithLink` is what every other share already uses; it appends the Play
-               Store link, carrying the install referrer that lets the Play Console count
-               installs that began with a share. */
-            onPress={() => shareWithLink(shareMessage)}
-            style={styles.topButton}
-            hitSlop={8}
-          >
-            <Feather name="share-2" size={18} color={colors.foreground} />
-          </Pressable>
+          {/* The corner shares THE APP; the button under the story shares THE STORY.
+              Owner, 2026-12-03: two different things that used to be one ambiguous icon. */}
+          <ShareAppButton style={styles.topButton} />
         </View>
 
         {/* `contain`, with the 16:9 box in the stylesheet: every cover this box draws is
@@ -100,6 +90,30 @@ export default function ArticleScreen() {
           {story.content.map((paragraph, index) => (
             <Text key={`${story.id}-${index}`} style={styles.body}>{paragraph}</Text>
           ))}
+
+          {/* SHARE SITS UNDER THE STORY, NOT IN THE CORNER. Owner, 2026-12-03: "the buttons
+              should be in the article not the top, corner". A bare icon in the header is a
+              thing you have to go looking for; a labelled button where the article ends is
+              offered at the moment someone has just finished reading and might pass it on.
+
+              THE APP LINK TRAVELS WITH THE ARTICLE (owner, 2026-11-22: deep links to the
+              store on articles and podcasts too). This screen was the one share in the app
+              that went out raw -- the story's own link and nothing else -- so an article
+              doing the rounds on WhatsApp pointed at the website and never at the app.
+              `shareWithLink` appends the Play Store link, carrying the install referrer that
+              lets the Play Console count installs that began with a share. */}
+          <Pressable
+            onPress={() => shareWithLink(shareMessage)}
+            accessibilityRole="button"
+            accessibilityLabel={`Share ${story.title}`}
+            style={({ pressed }) => [
+              styles.shareButton,
+              { borderColor: colors.primary, opacity: pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Feather name="share-2" size={17} color={colors.primary} />
+            <Text style={[styles.shareLabel, { color: colors.primary }]}>SHARE THIS STORY</Text>
+          </Pressable>
         </View>
 
         <View style={styles.related}>
@@ -156,6 +170,12 @@ export default function ArticleScreen() {
 }
 
 const styles = StyleSheet.create({
+  shareButton: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9,
+    marginTop: 26, paddingVertical: 13, borderRadius: 999, borderWidth: 1.5,
+  },
+  shareLabel: { fontSize: 13, fontWeight: '700', letterSpacing: 0.8 },
+
   screen: { flex: 1 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 13, paddingHorizontal: 30 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 10 },

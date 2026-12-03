@@ -12,7 +12,8 @@ import {
 } from '@/lib/podcasts';
 import { PodcastScrubber } from '@/components/PodcastScrubber';
 import { OfflineState } from '@/components/OfflineState';
-import { episodeRef } from '@/lib/destination';
+import { destinationLink, episodeRef } from '@/lib/destination';
+import { useShareApp } from '@/lib/shareApp';
 import { useService } from '@/lib/reachability';
 
 function ExpandableDescription({
@@ -211,6 +212,12 @@ export function PodcastsPanel({ openShow, openEpisode }: {
   }
 
   const show = selectedQuery.data;
+  const { shareWithLink } = useShareApp();
+  /** This episode's shareable link, or '' when its guid gives no usable reference. */
+  const episodeLink = (id: string) => {
+    const ref = episodeRef(id);
+    return ref && selectedShow ? destinationLink(`episode:${selectedShow}:${ref}`) : '';
+  };
   return (
     <View style={styles.panel}>
       <Pressable onPress={() => setSelectedShow(null)} style={styles.allShows}>
@@ -325,6 +332,23 @@ export function PodcastsPanel({ openShow, openEpisode }: {
               >
                 <Feather name={queued ? 'check' : 'plus'} size={17} color={colors.primary} />
               </Pressable>
+              {/* SHARING AN EPISODE. Owner, 2026-12-03: "how do i share articles and podcasts
+                  from the app?" -- articles had a share button and podcasts had none. The
+                  link is the aimed-destination one the dashboard already answers at
+                  /app/<path>, so a friend with the app lands on this episode and a friend
+                  without it lands in the Play Store. Hidden rather than broken when an
+                  episode has no usable reference. */}
+              {episodeLink(episode.id) ? (
+                <Pressable
+                  onPress={() => {
+                    void shareWithLink(`${episode.title} — ${show.name}\n${episodeLink(episode.id)}`);
+                  }}
+                  accessibilityLabel={`Share ${episode.title}`}
+                  style={styles.queueButton}
+                >
+                  <Feather name="share-2" size={16} color={colors.primary} />
+                </Pressable>
+              ) : null}
               <Pressable
                 onPress={() => {
                   if (isCurrent) togglePlayback();
