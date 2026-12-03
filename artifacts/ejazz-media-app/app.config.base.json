@@ -2,7 +2,7 @@
   "expo": {
     "name": "EJazz Media App",
     "slug": "ejazz-media-app",
-    "version": "2.1.1",
+    "version": "2.1.2",
     "orientation": "default",
     "icon": "./assets/images/ejazz-app-icon.png",
     "scheme": "ejazz-media-app",
