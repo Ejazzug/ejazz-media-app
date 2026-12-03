@@ -66,8 +66,24 @@ export function appShareLink(storeUrl?: string): string {
   return `${base}${base.includes('?') ? '&' : '?'}referrer=${SHARE_REFERRER}`;
 }
 
-/** Puts the app link on its own line under any message, once. */
+/**
+ * A link that already opens the app: `https://control.ejazzug.com/app/...`. Android verifies
+ * this host for this app, so it opens the app when it is installed and, when it is not, lands
+ * on a page that offers the download itself.
+ */
+const APP_LINK_RE = /https:\/\/control\.ejazzug\.com\/app\//i;
+
+/**
+ * Puts the app link on its own line under any message, once.
+ *
+ * NOT when the message already carries a deep link (owner, 2026-12-03: a shared link should
+ * open the app). That link IS the invitation -- it opens the app for anyone who has it and
+ * offers the download to anyone who does not -- so appending a store link underneath would
+ * put two links in one WhatsApp message and make the reader choose. The install referrer is
+ * not lost: the store button on that page carries it.
+ */
 export function withAppLink(text: string, storeUrl?: string): string {
+  if (APP_LINK_RE.test(text)) return text.trim();
   const link = appShareLink(storeUrl);
   return text.includes(link) ? text : `${text.trim()}\n${link}`;
 }

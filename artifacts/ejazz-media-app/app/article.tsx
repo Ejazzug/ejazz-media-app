@@ -8,6 +8,7 @@ import { EditorialPlaceholder, MINI_PLAYER_CLEARANCE } from '@/components/MediaC
 import { useColors } from '@/hooks/useColors';
 import { NEWS_CATEGORIES, useArticle, useRelatedNews } from '@/lib/news';
 import { ShareAppButton } from '@/components/ShareAppButton';
+import { destinationLink } from '@/lib/destination';
 import { useShareApp } from '@/lib/shareApp';
 
 export default function ArticleScreen() {
@@ -53,7 +54,20 @@ export default function ArticleScreen() {
         .format(new Date(story.publishedAt))
         .toUpperCase()
     : '';
-  const shareMessage = story.link ? `${story.title}\n${story.link}` : `${story.title} — EJazz News`;
+  /* THE SHARED LINK OPENS THE APP (owner, 2026-12-03: "how do i make it in a way that when
+     i share anything via a link, that link opens that app if the person has the app in their
+     phone"). It used to share story.link -- the website -- which could only ever open a
+     browser. The deep link is the one Android verifies for this app, so a friend WITH the app
+     lands on this story inside it; `?w=` carries the website page so a friend WITHOUT the app
+     still gets to read the story instead of being dropped on a store listing.
+
+     Falls back to the plain website link if the destination grammar does not recognise the
+     id, so a share is never a dead link. */
+  const deepLink = destinationLink(`article:${story.id}`);
+  const readUrl = deepLink && story.link
+    ? `${deepLink}?w=${encodeURIComponent(story.link)}`
+    : deepLink || story.link;
+  const shareMessage = readUrl ? `${story.title}\n${readUrl}` : `${story.title} — EJazz News`;
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -111,8 +125,8 @@ export default function ArticleScreen() {
               { borderColor: colors.primary, opacity: pressed ? 0.7 : 1 },
             ]}
           >
-            <Feather name="share-2" size={17} color={colors.primary} />
-            <Text style={[styles.shareLabel, { color: colors.primary }]}>SHARE THIS STORY</Text>
+            <Feather name="share-2" size={13} color={colors.primary} />
+            <Text style={[styles.shareLabel, { color: colors.primary }]}>SHARE</Text>
           </Pressable>
         </View>
 
@@ -170,11 +184,16 @@ export default function ArticleScreen() {
 }
 
 const styles = StyleSheet.create({
+  // Owner, 2026-12-03: "the stories one is too big". It was a full-width 48pt pill, which
+  // read as the point of the page rather than as something offered after the reading. Now it
+  // hugs its own words and sits to the left, the size of a byline.
   shareButton: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9,
-    marginTop: 26, paddingVertical: 13, borderRadius: 999, borderWidth: 1.5,
+    alignSelf: 'flex-start',
+    flexDirection: 'row', alignItems: 'center', gap: 7,
+    marginTop: 22, paddingVertical: 8, paddingHorizontal: 14,
+    borderRadius: 999, borderWidth: 1,
   },
-  shareLabel: { fontSize: 13, fontWeight: '700', letterSpacing: 0.8 },
+  shareLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.7 },
 
   screen: { flex: 1 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 13, paddingHorizontal: 30 },
