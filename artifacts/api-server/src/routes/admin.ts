@@ -33,7 +33,13 @@ import { approvalRequired } from "../lib/contentGate";
 import { normalizeShowInput, describeRepeat, slotsOf, daysOf, todayInEat } from "../lib/showSchedule";
 import { recentAutoFacts, runDaypart } from "../lib/funFacts";
 import { getAppConfig, saveAppConfig } from "../lib/appConfig";
-import { signSession, requireAdmin, ADMIN_COOKIE } from "../middlewares/adminAuth";
+import {
+  signSession,
+  requireAdmin,
+  fromInternet,
+  hasValidSession,
+  ADMIN_COOKIE,
+} from "../middlewares/adminAuth";
 import {
   generateWithGemini,
   isGeminiConfigured,
@@ -118,12 +124,16 @@ router.post("/logout", (_req, res) => {
   res.json({ ok: true });
 });
 
-router.get("/session", (_req, res) => {
-  // Always authenticated: the admin password was removed on 2026-11-18 (see
-  // `middlewares/adminAuth.ts`). Reporting anything else would draw a login wall in front of
-  // routes that no longer check one, which teaches an operator the wrong thing about what is
-  // protecting this service -- nothing is.
-  res.json({ authenticated: true, passwordRequired: false });
+router.get("/session", (req, res) => {
+  // Truthful again since 2026-12-04, when the gate came back. It asks exactly what
+  // `requireAdmin` asks, from the same two helpers, so the Control Room draws a login wall
+  // precisely when there is one: never on the box, always from the internet without a session.
+  // While this hard-coded `true` it told the UI it was signed in and then every call it made
+  // came back 401, which looks like a broken service rather than a locked one.
+  res.json({
+    authenticated: !fromInternet(req) || hasValidSession(req),
+    passwordRequired: fromInternet(req),
+  });
 });
 
 router.use(requireAdmin);
