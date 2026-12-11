@@ -33,31 +33,52 @@ function verifySession(token: string | undefined): boolean {
 }
 
 /**
- * THE ADMIN PASSWORD IS OFF. Every admin route is open to anyone who can reach it.
+ * Did this call arrive from the internet, rather than being made on the box?
  *
- * Removed 2026-11-18 at the owner's explicit instruction, after being shown that
- * `https://control.ejazzug.com/api/admin/` answers from the open internet with no Cloudflare
- * Access in front of it, and that ADMIN_PASSWORD was the only thing guarding it. So this is
- * not a local convenience: the routes below this middleware are now reachable by anyone who
- * finds the address, and they can publish app content, **send a push notification to every
- * listener's phone**, and change facts, charts, logos and station settings.
- *
- * The session machinery above is left intact and working, so putting the gate back is one
- * edit: restore the body to
- *
- *     const token = req.cookies?.[ADMIN_COOKIE];
- *     if (!verifySession(token)) { res.status(401).json({ error: "unauthorized" }); return; }
- *     next();
- *
- * then `pnpm --filter @workspace/api-server build && systemctl restart ejazz-media`.
- *
- * The safer middle setting, if the point was only to stop typing the password on this box:
- * gate on the ABSENCE of `x-forwarded-for`, the way the designer routes already do here --
- * no password from the machine itself, password still required from the internet.
+ * nginx sets both headers on everything it proxies (`proxy_set_header` at the http level in
+ * /etc/nginx-ejazz/nginx.conf, inherited by `/api/admin/`). A call made on the box straight to
+ * `127.0.0.1:5601` carries neither. It cannot be spoofed open, only shut: inventing the header
+ * gets you treated as the internet.
  */
-export function requireAdmin(_req: Request, _res: Response, next: NextFunction) {
-  next();
+export function fromInternet(req: Request): boolean {
+  return Boolean(req.headers["x-forwarded-for"] || req.headers["x-real-ip"]);
 }
 
-/** Kept so the gate above can be restored by putting its body back. Not currently called. */
-void verifySession;
+/** Is there a signed, unexpired admin session cookie on this request? */
+export function hasValidSession(req: Request): boolean {
+  return verifySession(req.cookies?.[ADMIN_COOKIE]);
+}
+
+/**
+ * Local calls pass. Calls that arrived from the internet must carry a valid admin session.
+ *
+ * HOW A CALL IS TOLD APART. nginx sets `X-Forwarded-For` and `X-Real-IP` on everything it
+ * proxies (`proxy_set_header` at the http level in /etc/nginx-ejazz/nginx.conf, inherited by
+ * the `/api/admin/` location, which overrides nothing). A call made on the box straight to
+ * `127.0.0.1:5601` -- which is what every cron job and `lib/app_card_sweep.py` does -- carries
+ * neither. So the box keeps working with no password, and the internet does not.
+ *
+ * It cannot be spoofed open, only shut: a client that invents an `X-Forwarded-For` is treated
+ * as the internet and asked for a session. `$proxy_add_x_forwarded_for` appends to whatever
+ * the client sent, so the header is never empty for a proxied request.
+ *
+ * And the back door is closed: the service binds `127.0.0.1:5601` only and nginx itself binds
+ * `127.0.0.1:8091`, so nothing off-box can reach either directly and skip this.
+ *
+ * WHY THIS, AND NOT THE PASSWORD AS IT WAS. On 2026-11-18 the owner had the gate removed
+ * because it made him type a password on his own machine. That left every route below
+ * reachable by anyone: 28 write routes, among them `PUT /app-config`, the delete routes for
+ * shows, hosts and content, and `POST /song-facts/:id/push`, which sends a notification to
+ * every listener's phone. On 2026-12-04 he asked for it closed. This is the setting that
+ * gives him both -- no password from the box, a password from everywhere else.
+ *
+ * `/login`, `/logout` and `/session` are declared ABOVE `router.use(requireAdmin)` in
+ * routes/admin.ts, so they stay reachable and he can still sign in to the Control Room.
+ */
+export function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  if (!fromInternet(req) || hasValidSession(req)) {
+    next();
+    return;
+  }
+  res.status(401).json({ error: "unauthorized" });
+}

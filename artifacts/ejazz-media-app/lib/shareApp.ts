@@ -136,7 +136,9 @@ export function useShareApp() {
      * Falls back to the words alone if the picture cannot be attached. A share button that
      * does nothing is worse than one that sends text.
      */
-    shareNowPlaying: async (opts: { song?: string; artist?: string; station?: string; logo?: number }) => {
+    shareNowPlaying: async (
+      opts: { song?: string; artist?: string; station?: string; logo?: number | { uri: string } },
+    ) => {
       const link = appShareLink(update.storeUrl);
       const knowsTrack = Boolean((opts.song || '').trim() || (opts.artist || '').trim());
       const template = knowsTrack
@@ -146,11 +148,25 @@ export function useShareApp() {
       const message = template.includes('{link}') ? filled : withAppLink(filled, update.storeUrl);
       try {
         if (!opts.logo) throw new Error('no logo');
-        const asset = Asset.fromModule(opts.logo);
+        /* A station added through config has a logo URL, not a bundled `require()`, so the
+           two cases are fetched differently. The URL case passes an explicit `filename` for
+           the reason spelled out under shareCard below: `Asset.fromURI().localUri` is a cache
+           path with no extension, and without a name WhatsApp and Gmail receive the bytes as
+           application/octet-stream -- the .BIN bug, already paid for once. */
+        const remote = typeof opts.logo === 'object' && typeof opts.logo.uri === 'string'
+          ? opts.logo.uri
+          : '';
+        const asset = remote ? Asset.fromURI(remote) : Asset.fromModule(opts.logo as number);
         await asset.downloadAsync();
         const local = asset.localUri || asset.uri;
         if (!local) throw new Error('no local copy');
-        await RNShare.open({ message, url: local, type: 'image/png', failOnCancel: false });
+        await RNShare.open({
+          message,
+          url: local,
+          type: 'image/png',
+          ...(remote ? { filename: 'station.png' } : {}),
+          failOnCancel: false,
+        });
       } catch {
         open(message);
       }

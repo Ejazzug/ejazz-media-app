@@ -10,7 +10,7 @@ import { KeyboardAwareScrollViewCompat } from '@/components/KeyboardAwareScrollV
 import { PodcastsPanel } from '@/components/PodcastsPanel';
 import { useAppConfig, type RequestStatus } from '@/lib/appConfig';
 import { useColors } from '@/hooks/useColors';
-import { usePlayer } from '@/context/PlayerContext';
+import { usePlayer, type StationId } from '@/context/PlayerContext';
 import {
   formatScheduleLength,
   formatScheduleWhen,
@@ -29,7 +29,9 @@ import { useShareApp } from '@/lib/shareApp';
 import { OfflineState } from '@/components/OfflineState';
 import { useService } from '@/lib/reachability';
 
-type RadioView = 'radio' | 'extra' | 'podcasts';
+/* A station id, or the podcasts pane. Was a closed three-way union, which made a third
+   station a compile error instead of a configuration change. */
+type RadioView = StationId | 'podcasts';
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -451,9 +453,18 @@ export default function RadioScreen() {
     if (viewMode === 'radio' || viewMode === 'extra') setViewingStation(viewMode);
   }, [viewMode, setViewingStation]);
   const isRadio = viewMode === 'radio';
+
   // Which of the two the strip above the panel is talking about: a listener on Xtra must not
   // be told requests are open because they happen to be open on Radio.
-  const requestsOpenNow = isRadio ? radioRequestsOpen : xtraRequestsOpen;
+  const requestsOpenNow = isRadio
+    ? radioRequestsOpen
+    : viewMode === 'extra'
+      ? xtraRequestsOpen
+      /* Song requests, the schedule and the per-station copy all read config keys that exist
+         only for the two built-in stations (`songRequests.radioEnabled` / `.xtraEnabled`), so
+         a station added through config gets the plain player -- correct and quiet -- rather
+         than Xtra's request state, which is what a bare `!isRadio` would have handed it. */
+      : false;
   const pulseService = useService('pulse');
 
   /* ACTING ON AN AIMED TAP.
@@ -588,7 +599,17 @@ export default function RadioScreen() {
           )}
         </View>
 
-        <View style={styles.switcher}>
+        {/* Scrolls sideways. Every tab used to be `flex: 1`, so each new station made all of
+            them narrower -- at two stations plus Podcasts the label was already down to 9pt,
+            and a fourth would have crushed it. Sized by its own content now, so the strip
+            grows sideways instead of inwards and the text goes back up to a readable size.
+            The owner, 2026-12-10: "scroll tabs left and right to listen to what I want". */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.switcher}
+          accessibilityLabel="Stations and podcasts. Swipe sideways for more."
+        >
           {stations.map((station) => {
             const selected = station.id === viewMode;
             return (
@@ -621,7 +642,7 @@ export default function RadioScreen() {
             </Text>
           </Pressable>
           )}
-        </View>
+        </ScrollView>
 
         {isPodcasts ? (
           <PodcastsPanel openShow={show} openEpisode={episode} />
@@ -739,7 +760,7 @@ export default function RadioScreen() {
           </View>
         ) : null}
 
-        {!isRadio && viewingNextTrack && (
+        {viewingNextTrack && (
           <View style={styles.nextTrackSection}>
             <View style={styles.nextTrackRow}>
               <Text style={styles.nextTrackLabel}>NEXT</Text>
@@ -785,7 +806,7 @@ export default function RadioScreen() {
           </View>
         )}
 
-        {!isPodcasts && features.scheduleRadio && (!isRadio ? upcoming.length > 0 : radioLineupCount > 0) && (
+        {!isPodcasts && features.scheduleRadio && (viewMode === 'extra' ? upcoming.length > 0 : radioLineupCount > 0) && (
           <View style={styles.scheduleSection}>
             <Text style={styles.sectionEyebrow}>COMING UP</Text>
             <LineupRow>
@@ -959,7 +980,7 @@ export default function RadioScreen() {
             </View>
           )}
 
-          {!isRadio && !xtraRequestsOpen && (
+          {viewMode === 'extra' && !xtraRequestsOpen && (
             <View style={styles.requestSection}>
               <Text style={styles.requestTitle}>Requests are closed</Text>
               <Text style={styles.requestIntro}>{songRequests.closedMessage}</Text>
@@ -967,7 +988,7 @@ export default function RadioScreen() {
             </View>
           )}
 
-          {!isRadio && xtraRequestsOpen && (
+          {viewMode === 'extra' && xtraRequestsOpen && (
             <View style={styles.requestSection}>
               <Text style={styles.requestTitle}>Request on EJazz Xtra</Text>
               <Text style={styles.requestIntro}>Search the station library, then request the track you want.</Text>
@@ -1067,12 +1088,12 @@ const styles = StyleSheet.create({
   eyebrow: { color: '#FF6B6B', fontSize: 10, fontWeight: '700', letterSpacing: 1.6, marginBottom: 7 },
   title: { color: '#F7F9FC', fontSize: 34, fontWeight: '700', letterSpacing: -1.2 },
   shareButton: { position: 'absolute', right: 20, bottom: 5, width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#2C4B75' },
-  switcher: { flexDirection: 'row', gap: 8, paddingHorizontal: 20, marginBottom: 20 },
-  switcherItem: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 5, paddingVertical: 7, borderWidth: 1, borderColor: '#2C4B75' },
+  switcher: { flexDirection: 'row', gap: 8, paddingHorizontal: 20, marginBottom: 20, alignItems: 'stretch' },
+  switcherItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 13, paddingVertical: 8, borderWidth: 1, borderColor: '#2C4B75' },
   switcherLogoChip: { width: 24, height: 24, padding: 3, borderRadius: 6, backgroundColor: '#FFFFFF' },
   switcherLogo: { width: '100%', height: '100%' },
   podcastTabIcon: { width: 24, height: 24, borderRadius: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
-  switcherText: { flexShrink: 1, color: '#A7B7CC', fontSize: 9, fontWeight: '700', letterSpacing: 0.2 },
+  switcherText: { color: '#A7B7CC', fontSize: 11, fontWeight: '700', letterSpacing: 0.2 },
   playerArtworkWrap: { height: 370, marginHorizontal: 20, overflow: 'hidden', backgroundColor: '#13161E' },
   playerArtwork: { ...StyleSheet.absoluteFill },
   playerLogoFallback: { ...StyleSheet.absoluteFill, backgroundColor: '#FFFFFF' },

@@ -480,14 +480,15 @@ export const CARD_TEMPLATES: CardTemplate[] = [
     // The thirteenth, added 2026-11-18 so a song fact can leave the player and become
     // something: a card on a phone, a post, a share. The designs it draws with -- fact.json
     // and fact-story.json -- were already on disk and had NO caller at all; this is what
-    // calls them. The kicker is pinned to the words the app already shows under the player
-    // ("CLOCK THIS..."), not the design's own "DID YOU KNOW" default, so the card and the
-    // phone say the same thing.
+    // calls them. The kicker is NO LONGER PINNED here: fact.json now carries the three the
+    // owner asked for on 2026-12-10 -- "Wait, What?!", "Clock This", "Behind The Hits" --
+    // and the renderer picks one by a stable hash of the song, so a given fact always draws
+    // the same words while the next fact draws different ones. Sending a fixed kicker from
+    // here would have overridden all three.
     id: "song-fact",
     name: "Song Fact",
     family: "fact",
     bucket: "engagement",
-    fixed: { kicker: "CLOCK THIS..." },
     fields: [
       { key: "fact", label: "The fact", type: "paragraph", required: true, maxLength: 400, hint: "One or two sentences -- the same line that shows under the player.", example: "Billie Eilish recorded the vocal in a bathroom to catch the natural reverb." },
       { key: "song", label: "Song", type: "line", required: true, maxLength: 70, example: "When The Party's Over" },

@@ -32,8 +32,11 @@ export type Show = {
  * place to translate, so a line-up is never filtered against a station id that can
  * never match -- which would silently show an empty "Coming Up".
  */
-export function showStationFor(stationId: 'radio' | 'extra'): ShowStation {
-  return stationId === 'extra' ? 'xtra' : 'radio';
+export function showStationFor(stationId: string): ShowStation {
+  /* Only the two built-ins have a schedule of their own on the server, so a station added
+     through config falls back to the Radio line-up rather than showing an empty "Coming Up".
+     When shows grow a station column per registry id, this is the single place to change. */
+  return stationId === 'extra' || stationId === 'xtra' ? 'xtra' : 'radio';
 }
 
 function isShow(value: unknown): value is Show {

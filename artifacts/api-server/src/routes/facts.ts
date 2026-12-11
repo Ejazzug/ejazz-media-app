@@ -81,7 +81,10 @@ async function sharePathFor(fact: string, song: string, artist: string, station:
     fact,
     song,
     artist,
-    footer: `${from.name} on EJazz Media App`,
+    // Owner, 2026-12-10: the bottom line reads "Find more in the EJazz Media App". It used
+    // to name the station ("EJazz Xtra on EJazz Media App"); the station is already on the
+    // card as its logo, and this line's job is to tell a stranger where to go next.
+    footer: "Find more in the EJazz Media App",
     logo: from.logo,
     ...(art.path ? { artwork: art.path } : {}),
     ...(art.credit ? { credit: art.credit } : {}),

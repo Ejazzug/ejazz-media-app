@@ -23,6 +23,48 @@ export type StreamConfig = { url: string; backupUrl: string };
 export type PodcastEntry = { slug: string; name: string; feedUrl: string };
 
 /**
+ * A station the app can show WITHOUT a new release.
+ *
+ * The app shipped with EJazz Radio and EJazz Xtra compiled in, so a third station was a code
+ * change and a build. This list is merged over those two on the phone: an entry whose `id`
+ * matches a built-in overrides that station's fields, and an entry with a new id IS a new
+ * station. Empty -- the default -- means "exactly the two the app was built with", which is
+ * why adding this section changes nothing until somebody fills it.
+ *
+ * `source` is the one thing the app cannot work out for itself: where now-playing comes from.
+ * "azuracast" reads /api/nowplaying/<azuracastId>; "centova" uses the Centova scraper that
+ * EJazz Radio still needs. A station added from here is almost certainly on AzuraCast.
+ *
+ * Pictures are URLs, never bundled assets: a station that did not exist at build time has no
+ * way to ship a `require()`d image.
+ */
+export type StationEntry = {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  genre: string;
+  url: string;
+  backupUrl: string;
+  logoUrl: string;
+  artworkUrl: string;
+  color: string;
+  source: "azuracast" | "centova";
+  azuracastId: string;
+  requestsEnabled: boolean;
+  /**
+   * Whether the phone app shows this station at all.
+   *
+   * Separate from the registry's own `disabled`: a station can be live on air, in the feeds
+   * and on the charts while still being held back from listeners' phones -- which is how a
+   * new station gets set up, checked and only then revealed. Defaults to TRUE, because an
+   * entry only exists here if somebody added it deliberately, and a station that appeared in
+   * the dashboard but silently never reached the app would read as a bug.
+   */
+  appEnabled: boolean;
+};
+
+/**
  * One slot in the day at which an automatic fun fact fires. Dayparts, not an interval:
  * the time of day is itself the context handed to the model, and an interval would drift
  * across the clock and post at 3am.
@@ -198,6 +240,7 @@ export type AppConfig = {
   };
   /** Empty list = the app uses its built-in podcast list. */
   podcasts: PodcastEntry[];
+  stations: StationEntry[];
   /**
    * Operator-only. Stripped by toPublicConfig(), so it never reaches a device: the app has
    * no use for it and it would just be scheduling detail leaked to every phone.
@@ -250,6 +293,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     xtra: { instagramUrl: "", facebookUrl: "", xUrl: "", tiktokUrl: "", youtubeUrl: "", whatsappUrl: "", websiteUrl: "" },
   },
   podcasts: [],
+  stations: [],
   // Off by default, and every daypart off: turning the feature on must be a deliberate act,
   // and nothing should start pushing to every listener because a config row got created.
   songFacts: { autoGenerate: true, provider: "gemini", maxPerHour: 40, maxPerDay: 300, sheetUrl: "" },
@@ -428,6 +472,49 @@ function podcasts(value: unknown): PodcastEntry[] {
   return out;
 }
 
+function stations(value: unknown): StationEntry[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: StationEntry[] = [];
+  for (const raw of value.slice(0, 12)) {
+    const item = obj(raw);
+    /* slugify() falls back to "show" on empty input -- it was written for podcast shows, and
+       that fallback is right there. Here it is NOT: an entry with no id would become a
+       phantom station called "show" that a listener could tap. Measured 2026-12-10 against
+       the live route, which returned exactly that. So slugify only real text, and let the
+       `!id` guard below do its job. */
+    const rawId = text(item.id, "", 40);
+    const id = rawId ? slugify(rawId) : "";
+    const name = text(item.name, "", 60);
+    if (!id || seen.has(id)) continue;
+    const streamUrl = url(item.url);
+    /* A new station with no stream is a tab a listener can tap for ever, so it is dropped.
+       The two built-ins are exempt: an entry for them may exist only to re-point a logo or
+       rename them, and their streams are already compiled into the app. */
+    const builtIn = id === "radio" || id === "extra";
+    if (!streamUrl && !builtIn) continue;
+    if (!name && !builtIn) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      shortName: text(item.shortName, "", 24) || name,
+      description: text(item.description, "", 80),
+      genre: text(item.genre, "", 60),
+      url: streamUrl,
+      backupUrl: url(item.backupUrl),
+      logoUrl: url(item.logoUrl),
+      artworkUrl: url(item.artworkUrl),
+      color: text(item.color, "", 9),
+      source: item.source === "centova" ? "centova" : "azuracast",
+      azuracastId: text(item.azuracastId, "", 12),
+      requestsEnabled: bool(item.requestsEnabled, false),
+      appEnabled: bool(item.appEnabled, true),
+    });
+  }
+  return out;
+}
+
 /** Merge arbitrary input over the defaults, coercing every field to its expected type. */
 export function normalizeAppConfig(input: unknown): AppConfig {
   const d = DEFAULT_APP_CONFIG;
@@ -546,6 +633,7 @@ export function normalizeAppConfig(input: unknown): AppConfig {
       xtra: stationLinks(lk.xtra),
     },
     podcasts: podcasts(src.podcasts),
+    stations: stations(src.stations),
     funFacts: funFacts(src.funFacts),
     songFacts: songFactsConfig(src.songFacts),
     charts: normalizeChartsConfig(src.charts),
