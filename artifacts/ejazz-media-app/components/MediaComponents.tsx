@@ -165,12 +165,25 @@ export function StationCard({ station }: { station: Station }) {
   const { activeStation, isPlaying, playbackKind, selectStation, toggleRadioPlayback } = usePlayer();
   const colors = useColors();
   const isSelected = station.id === activeStation.id;
+  /* TAP A STATION AND YOU ARE LISTENING TO IT. Both this card and its play button used to run
+     `if (!isSelected) selectStation(id)` and stop there, so tapping play on a station you were
+     not already on selected it and played NOTHING -- you had to tap a second time. The owner,
+     2026-12-10: "tap play to tune in".
+
+     Switching while something is already playing must not toggle: `selectStation` swaps the
+     stream under a live player, so calling toggle as well would stop the audio you just asked
+     for. Same rule the deep-link handler in radio.tsx follows -- only ever starts, never stops. */
+  const tuneIn = () => {
+    if (isSelected) {
+      toggleRadioPlayback();
+      return;
+    }
+    selectStation(station.id);
+    if (!(playbackKind === 'radio' && isPlaying)) toggleRadioPlayback();
+  };
   return (
     <Pressable
-      onPress={() => {
-        if (!isSelected) selectStation(station.id);
-        else toggleRadioPlayback();
-      }}
+      onPress={tuneIn}
       style={({ pressed }) => [
         styles.stationCard,
         { borderColor: isSelected ? station.color : colors.border, opacity: pressed ? 0.9 : 1 },
@@ -198,10 +211,7 @@ export function StationCard({ station }: { station: Station }) {
           </View>
           <PlayButton
             playing={playbackKind === 'radio' && isSelected && isPlaying}
-            onPress={() => {
-              if (!isSelected) selectStation(station.id);
-              else toggleRadioPlayback();
-            }}
+            onPress={tuneIn}
             size="small"
           />
         </View>

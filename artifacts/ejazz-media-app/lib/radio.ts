@@ -286,13 +286,13 @@ function numberOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
-async function fetchExtraNowPlaying(): Promise<ExtraNowPlaying> {
+async function fetchExtraNowPlaying(stationId: string = EXTRA_STATION_ID): Promise<ExtraNowPlaying> {
   // `_ts` for the same reason as the Centova RPC in `rpcUrl`: AzuraCast answers this with
   // `Cache-Control: public, max-age=15` and the poll is also 15 seconds, so a cached copy
   // served to a poll costs a whole cycle. Xtra was never as badly stuck as Radio -- fifteen
   // seconds against fifteen -- but the fix is the same one and belongs in both places.
   const payload = await extraGet(
-    `${EXTRA_API_URL}/api/nowplaying/${EXTRA_STATION_ID}?_ts=${Date.now()}`,
+    `${EXTRA_API_URL}/api/nowplaying/${stationId}?_ts=${Date.now()}`,
   );
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     throw new Error('Unexpected EJazz Xtra metadata response');
@@ -517,10 +517,30 @@ export function useRecentTracks(enabled: boolean, isAppActive: boolean = true) {
  * play history together, so the separate history poll this file used to run is gone --
  * which also means the three can never disagree with each other.
  */
+/**
+ * Now-playing for ANY AzuraCast station on this instance, not only Xtra.
+ *
+ * One endpoint shape serves every station -- `/api/nowplaying/<id>` -- so the station id is
+ * the only thing that varies, and it is part of the query key so two stations cannot read
+ * each other's cache. `useExtraNowPlaying` below is kept as the Xtra-shaped caller, so
+ * nothing that already works has to change.
+ */
+export function useNowPlaying(stationId: string, enabled: boolean, isAppActive: boolean = true) {
+  return useQuery({
+    queryKey: ['radio', 'azuracast', stationId, 'now-playing'],
+    queryFn: () => fetchExtraNowPlaying(stationId),
+    enabled: enabled && !!stationId,
+    staleTime: 10_000,
+    refetchInterval: enabled ? (isAppActive ? 15_000 : 30_000) : false,
+    refetchIntervalInBackground: true,
+    retry: 1,
+  });
+}
+
 export function useExtraNowPlaying(enabled: boolean, isAppActive: boolean = true) {
   return useQuery({
     queryKey: ['radio', 'extra', 'now-playing'],
-    queryFn: fetchExtraNowPlaying,
+    queryFn: () => fetchExtraNowPlaying(),
     enabled,
     staleTime: 10_000,
     refetchInterval: enabled ? (isAppActive ? 15_000 : 30_000) : false,

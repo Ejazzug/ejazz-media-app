@@ -21,11 +21,21 @@ import { useAppConfig } from '@/lib/appConfig';
 import { PodcastEpisode, PodcastShow } from '@/lib/podcasts';
 import {
   RadioTrack,
-  useExtraNowPlaying,
+  useNowPlaying,
   useRecentTracks,
 } from '@/lib/radio';
 
-export type StationId = 'radio' | 'extra';
+/**
+ * Any station id, not a closed pair.
+ *
+ * This was `'radio' | 'extra'`, which made a third station a compile error rather than a
+ * configuration change. 'radio' and 'extra' are still the two the app ships with and are
+ * still the ids everything else refers to; the type simply no longer forbids others.
+ */
+export type StationId = string;
+
+/** A bundled `require()` (a number) or a URL for a station the app was not built with. */
+export type StationImage = number | { uri: string };
 export type PlaybackKind = 'radio' | 'podcast';
 
 export type Station = {
@@ -37,9 +47,13 @@ export type Station = {
   streamUrl: string;
   /** Optional second stream the app switches to when the main one keeps failing. */
   backupUrl: string;
-  artwork: number;
-  logo: number;
+  artwork: StationImage;
+  logo: StationImage;
   color: string;
+  /** Where now-playing comes from. The one thing the app cannot infer about a new station. */
+  source: 'azuracast' | 'centova';
+  /** For source==='azuracast': which station on the AzuraCast instance (/api/nowplaying/<id>). */
+  azuracastId: string;
 };
 
 export type PodcastPlaybackItem = {
@@ -65,6 +79,8 @@ const EXTRA_STREAM_FALLBACK_URL = 'https://stream.ejazzug.com/listen/ejazzxtra/r
 const BASE_STATIONS: Station[] = [
   {
     id: 'radio',
+    source: 'centova',
+    azuracastId: '',
     name: 'EJazz Radio',
     shortName: 'EJazz Radio',
     description: 'AT40, Pop & Indie',
@@ -77,6 +93,8 @@ const BASE_STATIONS: Station[] = [
   },
   {
     id: 'extra',
+    source: 'azuracast',
+    azuracastId: '2',
     name: 'EJazz Xtra',
     shortName: 'EJazz Xtra',
     description: 'African Pop',
@@ -148,21 +166,78 @@ type PlayerContextValue = {
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 export function PlayerProvider({ children }: PropsWithChildren) {
-  const { streams } = useAppConfig();
-  // The Control Room can override either stream address (and add a backup) without a new app release.
+  const { streams, stations: configStations } = useAppConfig();
+  /**
+   * The two built-in stations, then whatever the Control Room adds.
+   *
+   * An entry whose id matches a built-in OVERRIDES that station's fields; an entry with a new
+   * id is a new station, and appears in the app with no release. Order is built-ins first so
+   * Radio and Xtra never move out from under someone who knows where they are.
+   *
+   * A new station's pictures are URLs. Where one is missing the EJazz mark is used rather
+   * than another station's logo -- borrowing Xtra's badge for a station that is not Xtra is
+   * worse than a generic one.
+   */
   const stations = useMemo<Station[]>(
-    () => BASE_STATIONS.map((station) => {
-      const remote = station.id === 'radio' ? streams.radio : streams.xtra;
-      return {
-        ...station,
-        streamUrl: remote.url || station.streamUrl,
-        backupUrl: remote.backupUrl,
-      };
-    }),
-    [streams.radio, streams.xtra],
+    () => {
+      const base = BASE_STATIONS.map((station) => {
+        const remote = station.id === 'radio' ? streams.radio : streams.xtra;
+        return {
+          ...station,
+          streamUrl: remote.url || station.streamUrl,
+          backupUrl: remote.backupUrl,
+        };
+      });
+      if (!configStations.length) return base;
+      const out = [...base];
+      for (const row of configStations) {
+        const at = out.findIndex((station) => station.id === row.id);
+        const existing = at >= 0 ? out[at] : null;
+        const merged: Station = {
+          id: row.id,
+          name: row.name || existing?.name || row.id,
+          shortName: row.shortName || existing?.shortName || row.name || row.id,
+          description: row.description || existing?.description || '',
+          genre: row.genre || existing?.genre || '',
+          // A re-pointing entry may carry no url; the built-in's own stream stands.
+          streamUrl: row.url || existing?.streamUrl || '',
+          backupUrl: row.backupUrl || existing?.backupUrl || '',
+          artwork: row.artworkUrl
+            ? { uri: row.artworkUrl }
+            : existing?.artwork ?? require('@/assets/images/editorial-african-pop.jpg'),
+          logo: row.logoUrl
+            ? { uri: row.logoUrl }
+            : existing?.logo ?? require('@/assets/images/ejazz-icon.png'),
+          color: row.color || existing?.color || '#E43B48',
+          source: row.source || existing?.source || 'azuracast',
+          azuracastId: row.azuracastId || existing?.azuracastId || '',
+        };
+        if (at >= 0) out[at] = merged;
+        else out.push(merged);
+      }
+      /* Hidden stations drop out here, AFTER the merge, so switching one off also works for
+         the two built-ins -- that is the point: EJazz Radio can be taken off phones without
+         being taken off air.
+
+         THE GUARD MATTERS MORE THAN THE FILTER. An app with no stations has no stream to
+         play, no `stations[0]` to fall back on, and no way for the listener to fix it; one
+         bad config write would brick every phone until the next one. So if the switches
+         would leave nothing, they are ignored and the full list stands. Turning every
+         station off is not a way to close the app -- maintenance mode is, and it says so on
+         screen instead of showing an empty player. */
+      const hidden = new Set(
+        configStations.filter((row) => row.appEnabled === false).map((row) => row.id),
+      );
+      if (!hidden.size) return out;
+      const shown = out.filter((station) => !hidden.has(station.id));
+      return shown.length ? shown : out;
+    },
+    [streams.radio, streams.xtra, configStations],
   );
   // Which stations are currently on their backup stream (flips on every failed attempt).
-  const onBackupRef = useRef<Record<StationId, boolean>>({ radio: false, extra: false });
+  // Keyed by whatever stations exist, not by a fixed pair: a station absent from this map
+  // simply reads undefined, which is falsey and means "not on backup" -- the right default.
+  const onBackupRef = useRef<Record<string, boolean>>({});
   const retryRef = useRef<() => void>(() => undefined);
   const [selectedStationId, setSelectedStationId] = useState<StationId>('radio');
   const [viewingStationId, setViewingStation] = useState<StationId>('radio');
@@ -212,60 +287,80 @@ export function PlayerProvider({ children }: PropsWithChildren) {
     keepAudioSessionActive: true,
   });
   const status = useAudioPlayerStatus(player);
-  const recentTracks = useRecentTracks(
-    (viewingStationId === 'radio' && isAppActive) || selectedStationId === 'radio',
-    isAppActive,
-  );
-  const extraNowPlaying = useExtraNowPlaying(
-    (viewingStationId === 'extra' && isAppActive) || selectedStationId === 'extra',
-    isAppActive,
-  );
-  const currentTrack = selectedStationId === 'radio'
-    ? recentTracks.data?.[0] ?? null
-    : extraNowPlaying.data?.currentTrack ?? null;
-  const previousTracks = selectedStationId === 'radio'
-    ? recentTracks.data?.slice(1, 5) ?? []
-    : extraNowPlaying.data?.history.slice(0, 6) ?? [];
-  const nextTrack = selectedStationId === 'extra'
-    ? extraNowPlaying.data?.nextTrack ?? null
-    : null;
-  const metadataLoading = selectedStationId === 'radio'
-    ? recentTracks.isLoading
-    : extraNowPlaying.isLoading;
-  const metadataError = selectedStationId === 'radio'
-    ? recentTracks.isError
-    : extraNowPlaying.isError;
-  const viewingStation = useMemo(
+  /**
+   * NOW-PLAYING FOR WHATEVER TWO STATIONS MATTER, instead of for Radio and Xtra by name.
+   *
+   * At most two stations ever need metadata at once -- the one playing and the one being
+   * looked at -- so there are at most two live pollers however long the station list grows.
+   * Each slot reads the source its OWN station declares, rather than the old pair of
+   * ternaries that treated "not Radio" as "must be Xtra" and would have fed a third station
+   * Xtra's track list.
+   *
+   * Hooks are still called unconditionally and in a fixed order, as the rules require; it is
+   * their arguments that vary. When both slots are the same AzuraCast station the two queries
+   * share a key, so React Query serves one fetch to both.
+   */
+  const viewingRow = useMemo(
     () => stations.find((station) => station.id === viewingStationId) ?? stations[0],
     [viewingStationId, stations],
   );
-  const viewingCurrentTrack = viewingStationId === 'radio'
-    ? recentTracks.data?.[0] ?? null
-    : extraNowPlaying.data?.currentTrack ?? null;
-  const viewingPreviousTracks = viewingStationId === 'radio'
-    ? recentTracks.data?.slice(1, 5) ?? []
-    : extraNowPlaying.data?.history.slice(0, 6) ?? [];
-  const viewingNextTrack = viewingStationId === 'extra'
-    ? extraNowPlaying.data?.nextTrack ?? null
-    : null;
-  const viewingMetadataLoading = viewingStationId === 'radio'
-    ? recentTracks.isLoading
-    : extraNowPlaying.isLoading;
-  const viewingMetadataError = viewingStationId === 'radio'
-    ? recentTracks.isError
-    : extraNowPlaying.isError;
+  const recentTracks = useRecentTracks(
+    (viewingRow?.source === 'centova' && isAppActive) || activeStation?.source === 'centova',
+    isAppActive,
+  );
+  const selectedAz = useNowPlaying(
+    activeStation?.source === 'azuracast' ? activeStation.azuracastId : '',
+    activeStation?.source === 'azuracast',
+    isAppActive,
+  );
+  const viewingAz = useNowPlaying(
+    viewingRow?.source === 'azuracast' ? viewingRow.azuracastId : '',
+    viewingRow?.source === 'azuracast' && isAppActive,
+    isAppActive,
+  );
+  /** One shape for both sources, so the screens stop asking which station they are on. */
+  const centovaView = {
+    current: recentTracks.data?.[0] ?? null,
+    previous: recentTracks.data?.slice(1, 5) ?? [],
+    next: null,
+    isLoading: recentTracks.isLoading,
+    isError: recentTracks.isError,
+  };
+  const azView = (q: ReturnType<typeof useNowPlaying>) => ({
+    current: q.data?.currentTrack ?? null,
+    previous: q.data?.history.slice(0, 6) ?? [],
+    next: q.data?.nextTrack ?? null,
+    isLoading: q.isLoading,
+    isError: q.isError,
+  });
+  const selectedMeta = activeStation?.source === 'centova' ? centovaView : azView(selectedAz);
+  const viewingMeta = viewingRow?.source === 'centova' ? centovaView : azView(viewingAz);
+
+  const currentTrack = selectedMeta.current;
+  const previousTracks = selectedMeta.previous;
+  const nextTrack = selectedMeta.next;
+  const metadataLoading = selectedMeta.isLoading;
+  const metadataError = selectedMeta.isError;
+  // Same row as the metadata slot above reads -- one lookup, so the picture and the track
+  // on screen can never be describing two different stations.
+  const viewingStation = viewingRow;
+  const viewingCurrentTrack = viewingMeta.current;
+  const viewingPreviousTracks = viewingMeta.previous;
+  const viewingNextTrack = viewingMeta.next;
+  const viewingMetadataLoading = viewingMeta.isLoading;
+  const viewingMetadataError = viewingMeta.isError;
   const viewingTrackTitle = viewingCurrentTrack?.title ?? 'Live from EJazz';
   const viewingTrackArtist = viewingCurrentTrack?.artist || viewingStation.description;
 
   const playbackError = playbackKind === 'podcast' && !!status.error;
 
   const refreshMetadata = useCallback(() => {
-    if (selectedStationId === 'radio') {
+    if (activeStation?.source === 'centova') {
       void recentTracks.refetch();
       return;
     }
-    void extraNowPlaying.refetch();
-  }, [extraNowPlaying, recentTracks, selectedStationId]);
+    void selectedAz.refetch();
+  }, [selectedAz, recentTracks, activeStation]);
 
   /**
    * ONE TICK WE OWN, instead of trusting the query's own interval.
@@ -324,20 +419,20 @@ export function PlayerProvider({ children }: PropsWithChildren) {
     const subscription = AppState.addEventListener('change', (state) => {
       setIsAppActive(state === 'active');
       if (state === 'active') {
-        if (selectedStationId === 'radio' || viewingStationId === 'radio') {
+        if (activeStation?.source === 'centova' || viewingRow?.source === 'centova') {
           void recentTracks.refetch();
         }
-        if (selectedStationId === 'extra' || viewingStationId === 'extra') {
-          void extraNowPlaying.refetch();
-        }
+        if (activeStation?.source === 'azuracast') void selectedAz.refetch();
+        if (viewingRow?.source === 'azuracast') void viewingAz.refetch();
       }
     });
     return () => subscription.remove();
   }, [
-    extraNowPlaying.refetch,
+    selectedAz.refetch,
+    viewingAz.refetch,
     recentTracks.refetch,
-    selectedStationId,
-    viewingStationId,
+    activeStation,
+    viewingRow,
   ]);
 
   useEffect(() => {
@@ -471,7 +566,14 @@ export function PlayerProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     AsyncStorage.getItem('ejazz-selected-station')
       .then((savedStation) => {
-        if (savedStation === 'radio' || savedStation === 'extra') {
+        /* Was `=== 'radio' || === 'extra'`, so a listener whose station came from config
+           would be sent back to Radio on every launch. Any saved id is accepted now.
+           It is deliberately NOT checked against the station list: this runs once on mount,
+           before the remote config has arrived, so a config station would always fail the
+           check. A station that has since been REMOVED is handled where it matters instead --
+           `activeStation` falls back to `stations[0]`, so the player still has something to
+           play rather than a dangling id. */
+        if (savedStation) {
           setSelectedStationId(savedStation);
           setViewingStation(savedStation);
         }

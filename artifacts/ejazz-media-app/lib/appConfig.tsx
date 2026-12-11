@@ -15,6 +15,39 @@ import { isPulseConfigured } from '@/lib/pulse';
 export type StreamConfig = { url: string; backupUrl: string };
 
 /**
+ * A station the Control Room can ADD, not just re-point.
+ *
+ * The app shipped with its two stations compiled in, so a third could never appear without a
+ * release. This list is merged over the built-ins at runtime: an entry whose `id` matches a
+ * built-in overrides that station's fields, and an entry with a new id is a new station.
+ *
+ * `source` says where its now-playing comes from, which is the one thing the app cannot
+ * guess: "azuracast" reads /api/nowplaying/<azuracastId>, "centova" uses the Centova
+ * scraper. A new station is almost certainly on AzuraCast, so that is the default.
+ *
+ * Pictures are URLs here, never bundled assets -- a station added after the build has no
+ * way to ship a `require()`d image.
+ */
+export type StationConfig = {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  genre: string;
+  url: string;
+  backupUrl: string;
+  logoUrl: string;
+  artworkUrl: string;
+  color: string;
+  source: 'azuracast' | 'centova';
+  azuracastId: string;
+  /** Whether this station takes song requests. Built-ins keep using the `requests` block. */
+  requestsEnabled: boolean;
+  /** Whether the app shows this station at all. See StationEntry on the server. */
+  appEnabled: boolean;
+};
+
+/**
  * Empty strings rather than nulls for the two instants: mergeDefaults() below keeps a
  * remote value only when its type matches the default's, and typeof null is "object", so
  * a null default would throw the server's ISO string away.
@@ -66,6 +99,8 @@ export type AppConfig = {
   update: { minVersion: string; latestVersion: string; message: string; storeUrl: string };
   maintenance: { enabled: boolean; title: string; message: string };
   streams: { radio: StreamConfig; xtra: StreamConfig };
+  /** Extra or overriding stations. Empty means "exactly the two the app was built with". */
+  stations: StationConfig[];
   featured: {
     enabled: boolean;
     kicker: string;
@@ -170,6 +205,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     message: 'EJazz Media is being updated. Please check back shortly.',
   },
   streams: { radio: { url: '', backupUrl: '' }, xtra: { url: '', backupUrl: '' } },
+  stations: [],
   featured: { enabled: false, kicker: 'FEATURED', title: '', body: '', imageUrl: '', linkUrl: '', startAt: '', endAt: '' },
   banner: { enabled: false, title: '', message: '', imageUrl: '', linkUrl: '', startAt: '', endAt: '', dismissible: true },
   takeover: {
@@ -229,6 +265,41 @@ export function parseAppConfig(input: unknown): AppConfig {
       typeof show.feedUrl === 'string' &&
       /^https?:\/\//i.test(show.feedUrl),
   );
+  /* mergeDefaults takes an ARRAY wholesale -- it does not merge item by item -- so every
+     station here arrives exactly as the server sent it, possibly missing fields. Each one is
+     filled in and anything unusable is dropped: a station with no id could never be selected,
+     and one with no playable stream is a dead tab a listener can tap forever. */
+  config.stations = (Array.isArray(config.stations) ? config.stations : [])
+    .map((station) => {
+      const row = (station ?? {}) as Partial<StationConfig>;
+      const str = (v: unknown) => (typeof v === 'string' ? v : '');
+      const id = str(row.id).trim();
+      const name = str(row.name).trim();
+      return {
+        id,
+        name,
+        shortName: str(row.shortName).trim() || name,
+        description: str(row.description),
+        genre: str(row.genre),
+        url: str(row.url).trim(),
+        backupUrl: str(row.backupUrl).trim(),
+        logoUrl: str(row.logoUrl).trim(),
+        artworkUrl: str(row.artworkUrl).trim(),
+        color: str(row.color).trim() || '#E43B48',
+        source: row.source === 'centova' ? 'centova' : 'azuracast',
+        azuracastId: str(row.azuracastId).trim(),
+        requestsEnabled: row.requestsEnabled === true,
+        // Absent means shown: only an explicit false hides a station.
+        appEnabled: row.appEnabled !== false,
+      } satisfies StationConfig;
+    })
+    /* An entry that only RE-POINTS a built-in is allowed to carry no url of its own, so the
+       stream test applies to genuinely new stations. 'radio' and 'extra' are the two the app
+       was built with; PlayerContext merges onto those and keeps their compiled streams. */
+    .filter((station) => station.id.length > 0
+      && (station.url.length > 0 || station.id === 'radio' || station.id === 'extra'))
+    .slice(0, 12);
+
   // The opening-hours lines are rendered as text, so anything that is not a string is
   // dropped rather than handed to <Text>.
   for (const status of [config.songRequests.radioStatus, config.songRequests.xtraStatus]) {

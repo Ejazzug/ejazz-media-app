@@ -2,7 +2,7 @@ import { Router, type IRouter } from "express";
 import type { Request, Response, NextFunction } from "express";
 import { and, desc, eq, isNotNull, ne, sql } from "drizzle-orm";
 import { db, contentItemsTable, songFactsTable, type SongFact } from "@workspace/db";
-import { getAppConfig } from "../lib/appConfig";
+import { getAppConfig, saveAppConfig } from "../lib/appConfig";
 import { parseApprovalDecision } from "../lib/approvals";
 import { cardTemplate, cardRatioFromUrl } from "../lib/cardTemplates";
 import { createCard } from "../lib/cardCreate";
@@ -739,6 +739,33 @@ router.patch("/cards/:id", async (req, res) => {
     res.json({ ok: true, card: forDashboard(row) });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : "the card was not changed" });
+  }
+});
+
+/**
+ * The station line-up the phone app shows, written from the Flask dashboard's registry.
+ *
+ * WHY A ROUTE OF ITS OWN, rather than letting the dashboard PUT /api/admin/app-config:
+ * `saveAppConfig` NORMALISES WHOLE CONFIG IT IS GIVEN, so a partial body does not merge --
+ * every section the caller left out comes back as its default. A dashboard that sent only
+ * `{stations: [...]}` would silently wipe the maintenance notice, the stream overrides, the
+ * takeover and everything else. This reads the live config, replaces ONE key, and writes it
+ * back, so the blast radius is the station list and nothing else.
+ *
+ * Loopback-only, like the rest of this router: the dashboard is on this box.
+ */
+router.put("/app-stations", async (req, res) => {
+  const body = req.body as { stations?: unknown } | undefined;
+  if (!body || !Array.isArray(body.stations)) {
+    res.status(400).json({ error: "expected { stations: [...] }" });
+    return;
+  }
+  try {
+    const current = await getAppConfig();
+    const saved = await saveAppConfig({ ...current, stations: body.stations });
+    res.json({ ok: true, stations: saved.stations, count: saved.stations.length });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : "the line-up was not saved" });
   }
 });
 

@@ -10,6 +10,11 @@ import { useColors } from '@/hooks/useColors';
 import { useFeaturedNews, useLatestNews } from '@/lib/news';
 import { usePulseContent } from '@/lib/pulse';
 import { useShows, classifyLineup, showStationFor } from '@/lib/shows';
+
+/* Wide enough to read at a glance, narrow enough that the next station peeks in and says
+   "there is more here" -- with two stations the old layout filled the row and gave no hint
+   that it could ever hold a third. */
+const STATION_CARD_WIDTH = 236;
 import { LineupRow, ShowLineupCard } from '@/components/LineupCard';
 import { ShareAppButton } from '@/components/ShareAppButton';
 import { HomeCardRail } from '@/components/HomeCardRail';
@@ -112,10 +117,25 @@ export default function HomeScreen() {
           </Pressable>
         </View>
 
-        <View style={styles.stationList}>
-          <StationCard station={stations[0]} />
-          <StationCard station={stations[1]} />
-        </View>
+        {/* A RAIL, not a fixed pair. `stations[0]` and `stations[1]` were written when there
+            were exactly two; a third would simply not have appeared. Scrolls sideways, so the
+            list can grow without the cards getting narrower -- the owner, 2026-12-10:
+            "scroll the stations to the left and tap play to tune in". */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.stationList}
+          /* Snapping makes a half-shown card feel deliberate rather than cut off. */
+          snapToInterval={STATION_CARD_WIDTH + 12}
+          decelerationRate="fast"
+          accessibilityLabel="Stations. Swipe sideways for more."
+        >
+          {stations.map((station) => (
+            <View key={station.id} style={styles.stationSlot}>
+              <StationCard station={station} />
+            </View>
+          ))}
+        </ScrollView>
 
         <View style={styles.nowPlaying}>
           <View style={[styles.nowPlayingMark, { backgroundColor: activeStation.color }]} />
@@ -233,7 +253,9 @@ const styles = StyleSheet.create({
   sectionTitle: { color: '#F7F9FC', fontSize: 22, fontWeight: '700', letterSpacing: -0.5 },
   listenLiveTitle: { color: '#F7F9FC', fontSize: 20, fontWeight: '700', letterSpacing: -0.5 },
   sectionLink: { color: '#E43B48', fontSize: 10, fontWeight: '700', letterSpacing: 1.2 },
-  stationList: { flexDirection: 'row', gap: 12 },
+  // paddingRight so the last card can be scrolled clear of the screen edge.
+  stationList: { flexDirection: 'row', gap: 12, paddingRight: 20 },
+  stationSlot: { width: STATION_CARD_WIDTH },
   nowPlaying: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 18, borderBottomWidth: 1, borderBottomColor: '#204570' },
   nowPlayingMark: { width: 4, height: 35 },
   nowPlayingCopy: { flex: 1 },
