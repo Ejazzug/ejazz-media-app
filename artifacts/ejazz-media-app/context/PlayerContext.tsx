@@ -355,12 +355,23 @@ export function PlayerProvider({ children }: PropsWithChildren) {
   const playbackError = playbackKind === 'podcast' && !!status.error;
 
   const refreshMetadata = useCallback(() => {
-    if (activeStation?.source === 'centova') {
+    // EVERY QUERY THAT FEEDS A TRACK ON SCREEN, not only the station being played.
+    //
+    // This used to branch on `activeStation` alone and return, so the station the listener
+    // was LOOKING AT was refreshed only when it happened to be the one playing. Everywhere
+    // else -- the other station's card, the radio screen while a podcast plays -- the track
+    // on screen was left to react-query's own `refetchInterval`, which is the mechanism the
+    // comment below records as unreliable on this phone and which the owned tick exists to
+    // replace. Half the screens therefore still depended on the thing that was broken.
+    //
+    // Deliberately the same set the AppState 'active' handler refreshes, so coming back to
+    // the app and sitting in it cannot disagree about what is current.
+    if (activeStation?.source === 'centova' || viewingRow?.source === 'centova') {
       void recentTracks.refetch();
-      return;
     }
-    void selectedAz.refetch();
-  }, [selectedAz, recentTracks, activeStation]);
+    if (activeStation?.source === 'azuracast') void selectedAz.refetch();
+    if (viewingRow?.source === 'azuracast') void viewingAz.refetch();
+  }, [selectedAz, viewingAz, recentTracks, activeStation, viewingRow]);
 
   /**
    * ONE TICK WE OWN, instead of trusting the query's own interval.

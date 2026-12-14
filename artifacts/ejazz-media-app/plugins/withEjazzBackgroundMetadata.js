@@ -126,16 +126,28 @@ function patchAudioControlsService(source) {
 
   private fun fetchStationMetadata(metadata: Metadata): Metadata? {
     val station = metadata.albumTitle?.trim()?.lowercase() ?: return null
+    // A DIFFERENT URL EVERY TIME, for the same reason lib/radio.ts does it on the JS side.
+    // Centova answers this RPC with Cache-Control: max-age=120 (measured again 2026-12-14),
+    // which is EIGHT TIMES this loop's interval -- so any response cache in the process can
+    // serve a two-minute-old song to a fifteen-second poll. The JS half was fixed for this
+    // on 2026-11-23 and this half never was.
+    val bust = "_ts=" + System.currentTimeMillis()
     val url = when (station) {
       "ejazz radio" ->
-        "https://eu1.reliastream.com:2199/external/rpc.php?m=recenttracks.get&username=ejazzug&charset=UTF-8&limit=10"
-      "ejazz xtra" -> "https://stream.ejazzug.com/api/nowplaying/2"
+        "https://eu1.reliastream.com:2199/external/rpc.php?m=recenttracks.get&username=ejazzug&charset=UTF-8&limit=10&" + bust
+      "ejazz xtra" -> "https://stream.ejazzug.com/api/nowplaying/2?" + bust
       else -> return null
     }
     val connection = (URL(url).openConnection() as HttpURLConnection).apply {
       connectTimeout = 8_000
       readTimeout = 8_000
+      // useCaches = false belongs with the cache-busting parameter above: the parameter
+      // defeats a cache that keys on the URL, this defeats one that was installed on the
+      // connection itself. Neither alone is enough to be sure the poll actually asked.
+      useCaches = false
       setRequestProperty("Accept", "application/json")
+      setRequestProperty("Cache-Control", "no-cache")
+      setRequestProperty("Pragma", "no-cache")
       setRequestProperty("User-Agent", "EJazzMediaApp/0.1.0")
     }
 
@@ -220,6 +232,86 @@ function patchAudioControlsService(source) {
     '      override fun onIsPlayingChanged(isPlaying: Boolean) {\n        updateSessionCustomLayout(isPlaying)\n        postOrStartForegroundNotification(startInForeground = false)',
     '      override fun onIsPlayingChanged(isPlaying: Boolean) {\n        updateSessionCustomLayout(isPlaying)\n        if (isPlaying) startStationMetadataPolling() else stopStationMetadataPolling()\n        postOrStartForegroundNotification(startInForeground = false)',
     'playback-state listener',
+  );
+  // ------------------------------------------------------------------------------------
+  // THE SAME ARTWORK URL IS NOT "NOTHING TO DO".
+  //
+  // loadArtworkFromUrl() guards on `if (url != currentArtworkUrl)` and, when the URL has not
+  // changed, returns WITHOUT EVER CALLING THE CALLBACK. In updateMetadataInternal() that
+  // callback is the only thing that calls postOrStartForegroundNotification(), so when two
+  // tracks in a row carry the same artwork the metadata advances internally -- currentMetadata
+  // is set, the media session is told -- and the NOTIFICATION IS NEVER REDRAWN. What the owner
+  // sees is a song that has already finished (reported 2026-12-14).
+  //
+  // EJazz Radio hits this constantly rather than rarely: Centova serves
+  // covers/nocover.png for every untagged track and every show -- 4 of the last 10 tracks when
+  // measured on 2026-12-14, landing on consecutive items -- and the station jingles repeat one
+  // cover between them. Nothing else reposts the notification on a timer, so it stays stale
+  // until some unrelated event (a push arriving, a play/pause) happens to redraw it. That is
+  // exactly the "it updates when i send a notification" report from 2026-11-23, which the
+  // wrong-thread fix explained only half of.
+  //
+  // Fixed where the fault is, not at the call site, so every caller -- the JS side's pushes as
+  // well as this plugin's poller -- gets the callback it is entitled to.
+  source = replaceOnce(
+    source,
+    '  private fun loadArtworkFromUrl(url: URL, callback: (Bitmap?) -> Unit) {\n    if (url != currentArtworkUrl) {',
+    '  private fun loadArtworkFromUrl(url: URL, callback: (Bitmap?) -> Unit) {\n'
+      + '    // EJAZZ: an unchanged URL still owes the caller its callback -- see the plugin.\n'
+      + '    if (url == currentArtworkUrl) {\n'
+      + '      callback(currentArtwork)\n'
+      + '      return\n'
+      + '    }\n'
+      + '    if (url != currentArtworkUrl) {',
+    'artwork callback for an unchanged url',
+  );
+  // ------------------------------------------------------------------------------------
+  // THE MEDIA SESSION MUST SURVIVE THE ACTIVITY.
+  //
+  // Both places that (re)build the session do this:
+  //
+  //     mediaSession?.release()
+  //     sessionMetadataPlayer = null
+  //     appContext?.mainQueue?.launch {
+  //       val context = appContext?.reactContext ?: return@launch
+  //       ... sessionMetadataPlayer = sessionPlayer
+  //
+  // sessionMetadataPlayer is cleared FIRST and is only set again at the END of that block, so
+  // if appContext is null the block never runs, and if reactContext is null it bails out --
+  // either way the field stays null for the whole session while audio keeps playing. Every
+  // later updateMetadataInternal() then sets currentMetadata and calls
+  // `sessionMetadataPlayer?.updateMetadata(...)` on null, which does nothing SILENTLY. The
+  // lock screen keeps whatever the session last had: a song that has already finished.
+  //
+  // appContext being null once the activity is gone is already recorded in this plugin (it is
+  // why the poller uses Dispatchers.Main directly rather than appContext?.mainQueue), and a
+  // phone with a locked screen is precisely when the activity is gone and the lock screen is
+  // the only thing the listener can see.
+  //
+  // A MediaSession needs A Context, not the React one, and resolveSessionPlayer() needs only
+  // the player and the options. The service IS a Context and outlives the activity -- that is
+  // the entire point of a foreground playback service -- so it stands in when React has gone.
+  // The dispatch moves to the main looper directly for the same reason: nothing in the block
+  // suspends, so it does not need a coroutine scope that only exists while React does.
+  //
+  // Two sites, told apart by the blank line after `sessionMetadataPlayer = null` that only the
+  // first has. Each is replaced separately, because replaceOnce() replaces the FIRST match and
+  // a single anchor would patch one site and silently leave the other.
+  source = replaceOnce(
+    source,
+    '      sessionMetadataPlayer = null\n\n      appContext?.mainQueue?.launch {\n        val context = appContext?.reactContext ?: return@launch',
+    '      sessionMetadataPlayer = null\n\n      android.os.Handler(android.os.Looper.getMainLooper()).post {\n'
+      + '        // EJazz: the service stands in when the activity is gone -- see the plugin.\n'
+      + '        val context = appContext?.reactContext ?: this@AudioControlsService',
+    'session rebuild without react (setActivePlayerInternal)',
+  );
+  source = replaceOnce(
+    source,
+    '      sessionMetadataPlayer = null\n      appContext?.mainQueue?.launch {\n        val context = appContext?.reactContext ?: return@launch',
+    '      sessionMetadataPlayer = null\n      android.os.Handler(android.os.Looper.getMainLooper()).post {\n'
+      + '        // EJazz: the service stands in when the activity is gone -- see the plugin.\n'
+      + '        val context = appContext?.reactContext ?: this@AudioControlsService',
+    'session rebuild without react (setPlayerOptions)',
   );
   source = replaceOnce(
     source,
