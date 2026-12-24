@@ -123,6 +123,107 @@ workflows:
       - artifacts/ejazz-media-app/app-preview.aab
       - artifacts/ejazz-media-app/app-preview.apk
 
+  ejazz-ios-release:
+    name: EJazz Media - iOS Release (signed IPA for TestFlight)
+    max_build_duration: 120
+    environment:
+      node: 20
+      xcode: latest
+      cocoapods: default
+      groups:
+        - ejazz_eas
+      vars:
+        # Identical to the Android release workflow, and for the same reasons --
+        # these are inlined into the JS bundle at build time, so an iOS build made
+        # without them reaches no Pulse feature and plays silence on Xtra. Those
+        # are the same two failures Android already had; they would simply be
+        # discovered again, by whoever installs the first TestFlight build.
+        EXPO_PUBLIC_PULSE_API_URL: "https://control.ejazzug.com"
+        EXPO_PUBLIC_EJAZZ_EXTRA_STREAM_URL: "https://stream.ejazzug.com/listen/ejazzxtra/radio.mp3"
+    cache:
+      cache_paths:
+        - ~/.pnpm-store
+        - $HOME/Library/Caches/CocoaPods
+    scripts:
+      - name: Enable pnpm (matches project's pinned version)
+        script: |
+          corepack enable
+          corepack prepare pnpm@10.26.1 --activate
+      - name: Refuse to start without what an iOS build cannot invent
+        script: |
+          set -euo pipefail
+          # First, deliberately -- before pnpm, CocoaPods and eas-cli. Spending
+          # twenty minutes to reach a failure that was knowable in one second is
+          # the lesson the Android workflow already learned; see "Refuse a
+          # versionCode Play already has".
+          fail=0
+
+          # 1. Firebase. @react-native-firebase/app's iOS plugin copies this file
+          #    into the generated Xcode project. Without it `expo prebuild -p ios`
+          #    dies inside withIosXcodeprojBaseMod with a bare ENOENT. It is the
+          #    iOS counterpart of google-services.json and holds no secret -- it
+          #    is client configuration, which is why that file is committed too.
+          if [ ! -f artifacts/ejazz-media-app/GoogleService-Info.plist ]; then
+            echo "MISSING: artifacts/ejazz-media-app/GoogleService-Info.plist"
+            echo "  Firebase console -> Project settings -> add an iOS app whose"
+            echo "  bundle id is com.ejazzug.ejazzmedia -> download the plist and"
+            echo "  commit it next to google-services.json."
+            fail=1
+          fi
+
+          # 2. The bundle identifier. EAS cannot invent one, and --non-interactive
+          #    does not ask: it exits.
+          node -e '
+            const c = require("./artifacts/ejazz-media-app/app.config.base.json").expo;
+            if (!c.ios || !c.ios.bundleIdentifier) {
+              console.error("MISSING: expo.ios.bundleIdentifier in app.config.base.json");
+              process.exit(1);
+            }
+            console.log("bundleIdentifier = " + c.ios.bundleIdentifier);
+          ' || fail=1
+
+          # 3. The token. `--local` builds the binary here but still asks EAS for
+          #    the distribution certificate and the provisioning profile, so an
+          #    unauthenticated run compiles for twenty minutes and then cannot
+          #    sign. Those credentials must already exist on the project:
+          #    `eas credentials -p ios` creates them, once, from a machine signed
+          #    in to the Apple Developer account.
+          if [ -z "${EAS_ACCESS_TOKEN:-${EXPO_TOKEN:-}}" ]; then
+            echo "MISSING: EAS_ACCESS_TOKEN in the ejazz_eas variable group."
+            fail=1
+          else
+            echo "EXPO_TOKEN=${EAS_ACCESS_TOKEN:-$EXPO_TOKEN}" >> $CM_ENV
+          fi
+
+          [ "$fail" -eq 0 ] || { echo "Nothing was built."; exit 1; }
+          echo "Preflight OK, commit $(git rev-parse --short HEAD)"
+      - name: Install workspace dependencies
+        script: |
+          pnpm install --frozen-lockfile
+      - name: Install eas-cli
+        script: npm install -g eas-cli
+      - name: Build signed IPA with eas build --local
+        script: |
+          cd artifacts/ejazz-media-app
+          # version-status.sh is deliberately NOT run here. It compares a
+          # versionCode against Google Play's high-water mark, and iOS has no
+          # such counter to drift from: App Store Connect refuses a duplicate
+          # CFBundleVersion at upload rather than accepting it quietly, and
+          # eas.json's appVersionSource:remote with autoIncrement keeps the
+          # number on EAS. The guard the Android build needs is already
+          # structural here.
+          eas build --local \
+            --platform ios \
+            --profile production \
+            --non-interactive \
+            --output app-release.ipa
+    artifacts:
+      - artifacts/ejazz-media-app/app-release.ipa
+    publishing:
+      email:
+        recipients:
+          - madvibes.ug@gmail.com
+
   # ---------------------------------------------------------------------------
   # OTA (EAS Update) publishing. These two workflows ship JavaScript and asset
   # changes to an already-installed app. They build NOTHING and upload nothing to
