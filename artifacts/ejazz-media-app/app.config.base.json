@@ -69,7 +69,15 @@
       "expo-notifications",
       "@react-native-firebase/app",
       "@react-native-firebase/messaging",
-      "@react-native-firebase/analytics"
+      "@react-native-firebase/analytics",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "useFrameworks": "dynamic"
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
