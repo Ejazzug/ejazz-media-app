@@ -150,7 +150,27 @@ check(
 );
 check(
   'the lock-screen flag is still forced when it has been cleared mid-stream',
-  out.includes('activePlayer.isActiveForLockScreen = true'),
+  // Not pinned to the variable's name: the point is that SOMETHING sets the flag back.
+  out.includes('.isActiveForLockScreen = true'),
+);
+// The first time anything compiled this Kotlin (2026-12-24, once expo-audio was moved off
+// its prebuilt AAR) it failed on four nullable receivers: currentPlayer is AudioPlayer?,
+// and neither comparing it to currentPlayer nor a true 'playing' narrows it. The narrowing
+// now happens once, outside the coroutine, so these three assertions are about a build
+// error that reached a release branch because nothing on earth had ever compiled the file.
+check(
+  'the player is narrowed to a non-null local before the main-thread coroutine',
+  out.includes('val target: AudioPlayer = activePlayer'),
+);
+check(
+  'nothing dereferences the nullable player inside the main-thread coroutine',
+  !out.includes('activePlayer.isActiveForLockScreen')
+    && !out.includes('updateMetadataInternal(activePlayer'),
+);
+check(
+  'the generated Kotlin balances its braces and parentheses',
+  (out.match(/{/g) || []).length === (out.match(/}/g) || []).length
+    && (out.match(/\(/g) || []).length === (out.match(/\)/g) || []).length,
 );
 check(
   'the poller still logs with Log.i, which survives a release build',
