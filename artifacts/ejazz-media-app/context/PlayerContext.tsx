@@ -382,8 +382,19 @@ export function PlayerProvider({ children }: PropsWithChildren) {
    * `refetchInterval` belongs to the OBSERVERS of a query, and it is paused whenever the
    * query has no active one or its `enabled` is false. The provider's own subscription is
    * meant to keep it alive everywhere, and reading the code it should -- but the phone says
-   * otherwise, and a plain interval that this provider owns cannot be paused by anything
-   * except unmounting the provider itself, which only happens when the app closes.
+   * otherwise.
+   *
+   * WHAT THIS TIMER CANNOT DO, written down because this comment used to claim the
+   * opposite: an interval owned by this provider most certainly IS paused without the
+   * provider unmounting. React Native stops JS timers when the host activity pauses, so
+   * with the screen locked this stops firing altogether. Measured on the owner's phone on
+   * 2026-12-24: "Application backgrounded at 1798122918868" (14:35:18Z), last tick before
+   * it 14:35:08.752, next tick 14:39:56.909 when the activity came back -- four minutes
+   * thirty-eight seconds and roughly fourteen missed ticks, while the mp3 decoder ran
+   * without a break the whole time. Nothing here can refresh a locked lock screen, and
+   * nothing here should try: that is what the 15-second Kotlin loop in
+   * plugins/withEjazzBackgroundMetadata.js is for, inside the playback service, which
+   * Android keeps alive precisely because the notification is a foreground one.
    *
    * So the metadata refresh no longer depends on which screen is open. Live values are read
    * through a ref rather than listed as dependencies, so the timer is created once and keeps

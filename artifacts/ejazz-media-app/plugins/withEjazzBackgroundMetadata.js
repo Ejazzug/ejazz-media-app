@@ -62,12 +62,22 @@ function patchAudioControlsService(source) {
           if (playing && metadata != null) {
             val latest = fetchStationMetadata(metadata)
             Log.i("EJazzNowPlaying", "fetched=" + (latest?.title ?: "(nothing)"))
-            if (latest != null && activePlayer == currentPlayer) {
+            if (latest != null && activePlayer != null && activePlayer == currentPlayer) {
+              // NARROWED HERE, not inside the lambda. activePlayer is AudioPlayer? and
+              // nothing below narrows it: comparing it to currentPlayer sets one nullable
+              // against another and proves nothing, and a true 'playing' is a fact about a
+              // Boolean, not about this reference. Every use of it inside the coroutine
+              // below was therefore a nullable receiver -- four errors that would have
+              // failed :expo-audio:compileReleaseKotlin, which NOTHING had ever run: this
+              // patch has only ever been applied to source that was then replaced by the
+              // prebuilt AAR. Binding a non-null local also removes any question of
+              // whether a smart cast survives being captured by the lambda.
+              val target: AudioPlayer = activePlayer
               // Main dispatcher directly, NOT appContext?.mainQueue: appContext can be null
               // once the activity is gone, and that made this update silently do nothing,
               // which is exactly when the lock screen needs it (app in the background).
               launch(Dispatchers.Main) {
-                if (activePlayer == currentPlayer && activePlayer.ref.isPlaying) {
+                if (target == currentPlayer && target.ref.isPlaying) {
                   // THE FLAG, FORCED. AudioPlayer.updateLockScreenMetadata returns without
                   // a word when isActiveForLockScreen is false, and the service clears that
                   // flag on its own in two places (clearSessionInternal, and the first lines
@@ -76,12 +86,12 @@ function patchAudioControlsService(source) {
                   // here AND from the JS side -- is dropped silently, which is exactly the
                   // owner's report: the song moves in the app and the lock screen does not.
                   // Setting it costs nothing when it is already true.
-                  if (!activePlayer.isActiveForLockScreen) {
+                  if (!target.isActiveForLockScreen) {
                     Log.w("EJazzNowPlaying", "lock screen flag was FALSE while playing; setting it")
-                    activePlayer.isActiveForLockScreen = true
+                    target.isActiveForLockScreen = true
                   }
                   val before = currentMetadata?.title
-                  updateMetadataInternal(activePlayer, latest)
+                  updateMetadataInternal(target, latest)
                   // Square brackets, not escaped quotes. This string is written inside a JS
                   // template literal and then again inside Kotlin: a backslash-quote here
                   // survives Python, is unescaped by JS, and reaches the compiler as a bare
