@@ -126,6 +126,8 @@ workflows:
   ejazz-ios-release:
     name: EJazz Media - iOS Release (signed IPA for TestFlight)
     max_build_duration: 120
+    integrations:
+      app_store_connect: EAS iOS build
     environment:
       node: 20
       xcode: latest
@@ -220,6 +222,9 @@ workflows:
     artifacts:
       - artifacts/ejazz-media-app/app-release.ipa
     publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
       email:
         recipients:
           - madvibes.ug@gmail.com
