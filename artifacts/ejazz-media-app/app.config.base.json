@@ -69,7 +69,8 @@
       "expo-notifications",
       "@react-native-firebase/app",
       "@react-native-firebase/messaging",
-      "@react-native-firebase/analytics"
+      "@react-native-firebase/analytics",
+      "./plugins/withEjazzRNFirebaseNoSpm"
     ],
     "experiments": {
       "typedRoutes": true,
