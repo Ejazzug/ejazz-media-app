@@ -403,7 +403,13 @@ workflows:
           # registered on the TARGET CHANNEL, or against OTA_EXPECTED_FINGERPRINT
           # when the installed binary was built locally. Exports
           # CURRENT_FINGERPRINT for the publish step to assert on.
-          bash tools/ota/check-fingerprint.sh "$EAS_UPDATE_BRANCH" "$EAS_UPDATE_ENVIRONMENT"
+          bash tools/ota/check-fingerprint.sh "$EAS_UPDATE_BRANCH" "$EAS_UPDATE_ENVIRONMENT" android
+          # `eas update` publishes BOTH platforms in one go (--platform defaults
+          # to all), so checking only android would let an iOS bundle go out
+          # against a runtime nobody checked. --if-recorded makes this pass with
+          # a note while no iOS build is installed anywhere, and start refusing
+          # the moment one is recorded.
+          bash tools/ota/check-fingerprint.sh "$EAS_UPDATE_BRANCH" "$EAS_UPDATE_ENVIRONMENT" ios --if-recorded
       - name: Publish the update and verify it landed
         script: |
           set -euo pipefail
@@ -543,7 +549,13 @@ workflows:
         script: |
           set -euo pipefail
           cd "${CM_BUILD_DIR:-$PWD}"
-          bash tools/ota/check-fingerprint.sh "$EAS_UPDATE_BRANCH" "$EAS_UPDATE_ENVIRONMENT"
+          bash tools/ota/check-fingerprint.sh "$EAS_UPDATE_BRANCH" "$EAS_UPDATE_ENVIRONMENT" android
+          # `eas update` publishes BOTH platforms in one go (--platform defaults
+          # to all), so checking only android would let an iOS bundle go out
+          # against a runtime nobody checked. --if-recorded makes this pass with
+          # a note while no iOS build is installed anywhere, and start refusing
+          # the moment one is recorded.
+          bash tools/ota/check-fingerprint.sh "$EAS_UPDATE_BRANCH" "$EAS_UPDATE_ENVIRONMENT" ios --if-recorded
       - name: Publish the update and verify it landed
         script: |
           set -euo pipefail
@@ -688,7 +700,13 @@ workflows:
         script: |
           set -euo pipefail
           cd "${CM_BUILD_DIR:-$PWD}"
-          bash tools/ota/check-fingerprint.sh "$EAS_UPDATE_BRANCH" "$EAS_UPDATE_ENVIRONMENT"
+          bash tools/ota/check-fingerprint.sh "$EAS_UPDATE_BRANCH" "$EAS_UPDATE_ENVIRONMENT" android
+          # `eas update` publishes BOTH platforms in one go (--platform defaults
+          # to all), so checking only android would let an iOS bundle go out
+          # against a runtime nobody checked. --if-recorded makes this pass with
+          # a note while no iOS build is installed anywhere, and start refusing
+          # the moment one is recorded.
+          bash tools/ota/check-fingerprint.sh "$EAS_UPDATE_BRANCH" "$EAS_UPDATE_ENVIRONMENT" ios --if-recorded
       - name: Publication readiness (reads only, publishes nothing)
         script: |
           set -euo pipefail

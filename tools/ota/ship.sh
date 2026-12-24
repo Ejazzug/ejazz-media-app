@@ -102,7 +102,7 @@ else
 fi
 git checkout -q "$FROM"
 
-say "5/6  the versionCode Play would reject"
+say "5/6  the versionCode Play would reject (android; iOS has no such counter)"
 VSTATUS=0
 bash tools/ota/version-status.sh || VSTATUS=$?
 case "$VSTATUS" in
@@ -116,29 +116,50 @@ say "6/6  can an OTA carry this, or does it need a build?"
 # plugin, a dependency or app.config is hashed into the runtime fingerprint, and
 # JS published onto a runtime that lacks the native half is the one failure an
 # OTA cannot report honestly.
-FP=""
-if [ -n "${EXPO_TOKEN:-}${EAS_ACCESS_TOKEN:-}" ]; then
-  FP="$( ( cd "$APP" && npx eas fingerprint:generate --platform android \
-            --environment production --json --non-interactive 2>/dev/null ) \
-        | python3 -c 'import json,sys
-raw=sys.stdin.read(); i=raw.find("{")
-print(json.loads(raw[i:]).get("hash","") if i>=0 else "")' || true)"
-fi
-LAST_FP_FILE="tools/ota/last-shipped-fingerprint.txt"
-LAST_FP="$( { cat "$LAST_FP_FILE" 2>/dev/null || true; } | tr -d '[:space:]')"
+#
+# ASKED PER PLATFORM since 2026-12-24, when iOS was added. The two fingerprints
+# are never equal -- the android hash takes in the Gradle projects, the ios hash
+# the Pods -- so there is no single answer to give. Worse, the android hash
+# contains the EVALUATED app config including its `ios` block, so an iOS-only
+# edit moves the ANDROID runtime too and turns an OTA into a build. Guessing
+# that from the diff is exactly what this refuses to do.
 
-echo "this tree's runtime fingerprint : ${FP:-(could not compute -- no EXPO_TOKEN)}"
-echo "the one the last build shipped  : ${LAST_FP:-(not recorded yet)}"
-NEEDS_BUILD="unknown"
+fingerprint_for() {
+  [ -n "${EXPO_TOKEN:-}${EAS_ACCESS_TOKEN:-}" ] || { printf ''; return 0; }
+  ( cd "$APP" && npx eas fingerprint:generate --platform "$1" \
+      --environment production --json --non-interactive 2>/dev/null ) \
+    | python3 -c 'import json,sys
+raw=sys.stdin.read(); i=raw.find("{")
+print(json.loads(raw[i:]).get("hash","") if i>=0 else "")' || true
+}
+
+FP_ANDROID="$(fingerprint_for android)"
+FP_IOS="$(fingerprint_for ios)"
+REC_ANDROID="$( { cat tools/ota/last-shipped-fingerprint.android.txt 2>/dev/null || true; } | tr -d '[:space:]')"
+REC_IOS="$( { cat tools/ota/last-shipped-fingerprint.ios.txt 2>/dev/null || true; } | tr -d '[:space:]')"
+
+# yes = needs a build; no = an OTA carries it; never = nothing of this platform
+# has ever been installed, so there is nothing to update and the first build is
+# the only option; unknown = the fingerprint could not be computed.
+verdict() {  # $1 = this tree's hash, $2 = the recorded installed hash
+  if [ -z "$2" ]; then printf 'never'; return; fi
+  if [ -z "$1" ]; then printf 'unknown'; return; fi
+  if [ "$1" = "$2" ]; then printf 'no'; else printf 'yes'; fi
+}
+V_ANDROID="$(verdict "$FP_ANDROID" "$REC_ANDROID")"
+V_IOS="$(verdict "$FP_IOS" "$REC_IOS")"
+
+printf '%-8s this tree %s   installed %s\n' "android" "${FP_ANDROID:-(not computed)}" "${REC_ANDROID:-(none recorded)}"
+printf '%-8s this tree %s   installed %s\n' "ios"     "${FP_IOS:-(not computed)}"     "${REC_IOS:-(none recorded)}"
+
+# When no fingerprint could be computed at all, fall back to what is being
+# shipped. These are the paths expo-fingerprint hashes: a config plugin, the app
+# config, the dependency set, the build profiles and any committed native
+# project. It is a weaker test than the hash -- it cannot see a transitive
+# dependency moving -- so it only ever says "needs a build", never "an OTA is
+# safe".
 NATIVE_FILES=""
-if [ -n "$FP" ] && [ -n "$LAST_FP" ]; then
-  if [ "$FP" = "$LAST_FP" ]; then NEEDS_BUILD="no"; else NEEDS_BUILD="yes"; fi
-elif [ -n "$BASE" ]; then
-  # NO RECORDED FINGERPRINT YET, so fall back to what is being shipped. These
-  # are the paths expo-fingerprint hashes: a config plugin, the app config, the
-  # dependency set, the build profiles and any committed native project. It is
-  # a weaker test than the hash -- it cannot see a transitive dependency moving
-  # -- so it only ever says "needs a build", never "an OTA is safe".
+if [ "$V_ANDROID" = "unknown" ] && [ -n "$BASE" ]; then
   NATIVE_FILES="$( { git diff --name-only "$BASE..HEAD" -- \
       'artifacts/ejazz-media-app/plugins/**' \
       'artifacts/ejazz-media-app/app.config*' \
@@ -147,63 +168,64 @@ elif [ -n "$BASE" ]; then
       'artifacts/ejazz-media-app/eas.json' \
       'artifacts/ejazz-media-app/android/**' \
       'artifacts/ejazz-media-app/ios/**' 2>/dev/null || true; } | head -10)"
-  [ -n "$NATIVE_FILES" ] && NEEDS_BUILD="yes"
+  [ -n "$NATIVE_FILES" ] && V_ANDROID="yes"
 fi
 
-cat <<REPORT
+echo
+echo "------------------------------------------------------------------"
+echo "WHAT TO START IN CODEMAGIC"
+echo
 
-------------------------------------------------------------------
-WHAT TO START IN CODEMAGIC
+if [ "$V_ANDROID" = "no" ] && { [ "$V_IOS" = "no" ] || [ "$V_IOS" = "never" ]; }; then
+  # One workflow publishes BOTH platforms: `eas update` defaults to --platform
+  # all. That is why "ios has never been built" is not a blocker here -- the iOS
+  # bundle is published, reaches nobody, and costs nothing. check-fingerprint.sh
+  # is called with --if-recorded for ios so it says that out loud rather than
+  # refusing.
+  echo "  Neither runtime has moved, so one OTA carries this to both."
+  echo
+  echo "    workflow : ejazz-ota-production"
+  echo "    variable : OTA_CONFIRM_PRODUCTION=$HEAD_SHA"
+  [ "$V_IOS" = "never" ] && echo "    note     : no iOS build exists yet, so its half reaches nobody."
+else
+  if [ -n "$NATIVE_FILES" ]; then
+    echo "  Native files in this push (the fingerprint could not be computed, so"
+    echo "  this is read from the diff):"
+    echo "$NATIVE_FILES" | sed 's/^/    /'
+    echo
+  fi
+  echo "  A BUILD IS NEEDED. An OTA would be refused, and should be: the JS"
+  echo "  expects native code the installed build does not have."
+  echo
+  case "$V_ANDROID" in
+    yes)     echo "    android : the runtime moved   -> ejazz-android-release" ;;
+    no)      echo "    android : unchanged           -> nothing to build" ;;
+    never)   echo "    android : nothing recorded    -> ejazz-android-release, then record it" ;;
+    unknown) echo "    android : COULD NOT TELL      -> see the note below" ;;
+  esac
+  case "$V_IOS" in
+    yes)     echo "    ios     : the runtime moved   -> ejazz-ios-release" ;;
+    no)      echo "    ios     : unchanged           -> nothing to build" ;;
+    never)   echo "    ios     : never built         -> ejazz-ios-release (the first one)" ;;
+    unknown) echo "    ios     : COULD NOT TELL      -> see the note below" ;;
+  esac
+  echo
+  echo "  THEN DO NOT FORGET THIS. Once a build is installed, record what it"
+  echo "  shipped. Every OTA after it is measured against that value, per"
+  echo "  platform, and a missing or stale one makes the publish refuse -- which"
+  echo "  is how 2026-11-23 went:"
+  echo
+  echo "    bash tools/ota/record-shipped-fingerprint.sh --platform android <the.apk>"
+  echo "    bash tools/ota/record-shipped-fingerprint.sh --platform ios     <the.ipa>"
+  echo
+  echo "  Record it AFTER the build is installed, not now: a hash recorded for a"
+  echo "  build nobody is running is a claim about nothing."
+fi
 
-REPORT
-case "$NEEDS_BUILD" in
-  no)
-    cat <<REPORT
-  The runtime has not moved, so an OTA carries this.
-
-    workflow : ejazz-ota-production
-    variable : OTA_CONFIRM_PRODUCTION=$HEAD_SHA
-REPORT
-    ;;
-  yes)
-    if [ -n "$NATIVE_FILES" ]; then
-      echo "  Native files in this push:"
-      echo "$NATIVE_FILES" | sed 's/^/    /'
-      echo
-    fi
-    cat <<REPORT
-  A NATIVE CHANGE IS IN HERE. An OTA would be
-  refused, and should be: the JS expects native code the installed build
-  does not have.
-
-    workflow : ejazz-android-release   (a store build, not an OTA)
-
-  THEN DO NOT FORGET THIS. Once that build is installed on the phone,
-  record what it shipped. Every OTA after it is measured against this
-  value, and if it is missing or stale the publish refuses -- which is
-  how 2026-11-23 went:
-
-    bash tools/ota/record-shipped-fingerprint.sh            # from this tree
-    bash tools/ota/record-shipped-fingerprint.sh <the.apk>   # from the artifact
-
-  Record it AFTER the build is installed, not now: a hash recorded for a
-  build that never ran is a claim about nothing.
-REPORT
-    ;;
-  *)
-    cat <<REPORT
-  Could not tell. Record a fingerprint once (see below) and this answers
-  itself from then on.
-
-    workflow : ejazz-ota-production  -- only if nothing native changed
-    variable : OTA_CONFIRM_PRODUCTION=$HEAD_SHA
-    native?  : unverified
-
-  Record the installed build's fingerprint once and this stops being a
-  guess:
-
-    bash tools/ota/record-shipped-fingerprint.sh
-REPORT
-    ;;
-esac
+if [ "$V_ANDROID" = "unknown" ] || [ "$V_IOS" = "unknown" ]; then
+  echo
+  echo "  COULD NOT TELL means no EXPO_TOKEN was in the environment, so no"
+  echo "  fingerprint could be computed. On the box:"
+  echo "      set -a; . /etc/ejazz-eas.env; set +a"
+fi
 echo "------------------------------------------------------------------"
