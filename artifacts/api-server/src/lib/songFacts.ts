@@ -38,8 +38,65 @@ export function artistKey(raw: string): string {
   return normKey(lead);
 }
 
+/**
+ * A tempo on the end of a title. 60 to 200 and no wider, which is the whole safety of it:
+ * "T Paul 256" and "Truth 256" are Ugandan artists named after the dialling code, "Slut Me
+ * Out 2" is a sequel, and a rule that took any trailing number would eat all three.
+ */
+const BPM_TAIL = /\s(?:6[0-9]|[7-9][0-9]|1[0-9][0-9]|200)\s*$/;
+
+/** Centova's other shape: two or more spaces, then the number -- "Without Me  136". */
+const BPM_SPACED = /\s{2,}\d{1,3}(?:\s+\d{1,3})*\s*$/;
+
+/**
+ * Takes the tempo off a RAW title, before any normalising.
+ *
+ * The order is load-bearing and a test caught it: `normKey` turns an apostrophe into a space,
+ * so "Summer of '69" normalises to "summer of 69" and a strip applied afterwards would read
+ * the 69 as a tempo and leave "summer of". Run first, the apostrophe is still there, there is
+ * no space in front of the digits, and the song keeps its name.
+ */
+function withoutBpm(raw: string): string {
+  let out = (raw || "").trim();
+  for (const pattern of [BPM_SPACED, BPM_TAIL]) {
+    for (;;) {
+      const trimmed = out.replace(pattern, "").trim();
+      // Never strip a title down to nothing: a track called "128" keeps its name.
+      if (trimmed === out || !trimmed) break;
+      out = trimmed;
+    }
+  }
+  return out;
+}
+
+/**
+ * The matching key for a song title, with Centova's BPM taken off the end.
+ *
+ * WHY. Centova writes the tempo into the track title it broadcasts, so the same song arrives
+ * here keyed two different ways depending on where the metadata came from: "bad dreams 125"
+ * off the stream, "bad dreams" from a clean source. Nothing stripped it, so the two never
+ * met, and the cost was not cosmetic:
+ *
+ *  - 50 songs ended up with TWO rows, and the unique (artist_key, title_key) index was
+ *    satisfied by both, so nothing complained;
+ *  - of the pair, the BPM-keyed one is in every case the `ai` row with no proofread and no
+ *    extra wordings, while the clean one is the human-proofread row with variants -- so a
+ *    stream whose metadata carried a tempo served listeners the UNPROOFREAD fact and left
+ *    the curated one unreachable;
+ *  - and where no clean twin existed yet, `factForTrack` could not find the song it already
+ *    had a fact for, so it spent a paid generation call writing a second one.
+ *
+ * Stripped in the KEY only. The display `title` keeps whatever was stored -- the dashboard
+ * cleans that on the way out (lib/content_os.py) -- and `artistKey` is deliberately left
+ * alone, because an artist really can be called 256.
+ *
+ * Looped, because Centova sometimes writes it twice ("Havana 105 105"), and never allowed to
+ * empty the key: a track genuinely called "128" keeps its name. Mirrors
+ * `fact_sweep.clean_title` on the dashboard side, which has cleaned every title it has
+ * written since it was built.
+ */
 export function titleKey(raw: string): string {
-  return normKey(raw);
+  return normKey(withoutBpm(raw));
 }
 
 function clean(value: unknown): string {
