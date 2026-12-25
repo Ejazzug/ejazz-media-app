@@ -54,7 +54,8 @@
         "expo-audio",
         {
           "enableBackgroundPlayback": true,
-          "enableLockScreenControls": true
+          "enableLockScreenControls": true,
+          "microphonePermission": false
         }
       ],
       [
